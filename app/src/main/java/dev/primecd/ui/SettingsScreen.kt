@@ -139,6 +139,12 @@ fun SettingsScreen() {
             }
         }
 
+        Section("Яндекс Музыка")
+        YandexSettings()
+
+        Section("VK Музыка (β)")
+        VkSettings()
+
         Section("Вид")
         val terminal by settings.terminal.flow.collectAsState()
         Toggle("Терминал (ASCII)", "Весь интерфейс текстом моноширинным шрифтом, как в терминале. " +

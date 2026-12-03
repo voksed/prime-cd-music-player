@@ -49,6 +49,7 @@ class Downloader(private val context: Context, http: OkHttpClient, private val t
     private val gate = Semaphore(2)
 
     fun download(track: YtTrack) {
+        if (dev.primecd.ytm.isForeign(track.videoId)) { _messages.value = ONLY_YOUTUBE; return }
         if (track.videoId in _active.value) return
         _active.value = _active.value + (track.videoId to 0f)
         _messages.value = "Скачиваю «${track.title}»…"
@@ -65,7 +66,8 @@ class Downloader(private val context: Context, http: OkHttpClient, private val t
 
     /** A whole playlist, two at a time, skipping what is already on the phone. One message at the end. */
     fun downloadAll(tracks: List<YtTrack>, name: String) {
-        val todo = tracks.distinctBy { it.videoId }.filter { localUri(it.videoId) == null && it.videoId !in _active.value }
+        if (tracks.all { dev.primecd.ytm.isForeign(it.videoId) }) { _messages.value = ONLY_YOUTUBE; return }
+        val todo = tracks.distinctBy { it.videoId }.filter { !dev.primecd.ytm.isForeign(it.videoId) && localUri(it.videoId) == null && it.videoId !in _active.value }
         if (todo.isEmpty()) { _messages.value = "«$name» уже скачан"; return }
         _messages.value = "Скачиваю «$name»: ${todo.size} треков. Прогресс — в меню ⋮ у треков"
         _active.value = _active.value + todo.associate { it.videoId to 0f }
@@ -254,6 +256,7 @@ class Downloader(private val context: Context, http: OkHttpClient, private val t
     companion object {
         /** Folder under Music/ where downloads go. */
         const val FOLDER = "Prime CD"
+        private const val ONLY_YOUTUBE = "Скачивание пока работает только для треков YouTube"
         private const val CHUNK = 1L shl 20
     }
 }

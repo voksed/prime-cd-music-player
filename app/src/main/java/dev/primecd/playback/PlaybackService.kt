@@ -81,6 +81,8 @@ class PlaybackService : MediaLibraryService() {
         val resolving = ResolvingDataSource.Factory(upstream) { spec: DataSpec ->
             if (spec.uri.scheme != "ytm") return@Factory spec
             val id = spec.uri.host ?: ""
+            val foreign = app.source(dev.primecd.ytm.sourceOf(id))
+            if (foreign != null) return@Factory resolveForeign(app, foreign, id, spec)
             // A downloaded track plays from the phone: no network, no waiting.
             app.downloads.localUri(id)?.let { return@Factory spec.withUri(it) }
             if (id !in sabrFailed) return@Factory spec.withUri(android.net.Uri.parse("sabr://$id"))
@@ -109,6 +111,32 @@ class PlaybackService : MediaLibraryService() {
         session = MediaLibrarySession.Builder(this, player, callback)
             .setSessionActivity(open)
             .build()
+    }
+
+    /** Playlist addresses of the VK tracks playing, for segments addressed relative to them. */
+    private val hlsBase = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** A Яндекс or VK track: a fresh link every time, since theirs expire. */
+    private fun resolveForeign(app: App, source: dev.primecd.sources.MusicSource, id: String, spec: DataSpec): DataSpec {
+        app.downloads.localUri(id)?.let { return spec.withUri(it) }
+        val path = spec.uri.encodedPath.orEmpty().trimStart('/')
+        if (path.isNotEmpty() && path != "index.m3u8") {
+            // A segment or key named relative to the playlist.
+            val base = hlsBase[id] ?: throw java.io.IOException("Не удалось открыть поток: плейлист трека не загружен")
+            val query = spec.uri.encodedQuery?.let { "?$it" }.orEmpty()
+            return spec.withUri(android.net.Uri.parse(base.substringBefore('?').substringBeforeLast('/') + "/" + path + query))
+        }
+        val stream = try {
+            source.stream(id.substringAfter('.'))
+        } catch (e: dev.primecd.sources.NeedLogin) {
+            throw java.io.IOException("Не удалось открыть трек: ${e.message}", e)
+        } catch (e: dev.primecd.ytm.YtmException) {
+            throw java.io.IOException("Не удалось открыть трек: ${e.message}", e)
+        }
+        if (stream.hls) hlsBase[id] = stream.url
+        if (stream.preview) PlaybackEvents.error.value = "Без Яндекс Плюса играет только 30 секунд"
+        val headers = if (source.key == "vk") mapOf("User-Agent" to dev.primecd.sources.VkMusic.UA) else emptyMap()
+        return spec.withUri(android.net.Uri.parse(stream.url)).withAdditionalHeaders(headers)
     }
 
     private inner class Listener(private val player: ExoPlayer) : Player.Listener {

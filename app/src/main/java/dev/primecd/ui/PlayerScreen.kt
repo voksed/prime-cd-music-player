@@ -169,7 +169,7 @@ fun PlayerScreen(onClose: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose) { Icon(Icons.Default.KeyboardArrowDown, "Свернуть") }
             Text(
-                when { n.isRadio -> "Интернет-радио"; n.isYtm -> "YouTube Music"; else -> "Локальная музыка" },
+                when { n.isRadio -> "Интернет-радио"; n.isYtm -> dev.primecd.sources.SourceKind.of(dev.primecd.ytm.sourceOf(n.mediaId.removePrefix("ytm:")) ?: "yt").label; else -> "Локальная музыка" },
                 color = Muted, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f), textAlign = TextAlign.Center,
             )
             VisualMenu()

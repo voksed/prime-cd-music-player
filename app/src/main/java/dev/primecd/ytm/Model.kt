@@ -26,6 +26,11 @@ sealed class BrowseTarget {
     data object History : BrowseTarget()
     /** Listening summary of a month ([monthsAgo] = 0 is this one). */
     data class Stats(val monthsAgo: Int) : BrowseTarget()
+    /**
+     * A page of another service: [source] is "ym" (Яндекс Музыка) or "vk"; [kind] is home,
+     * search, likes, playlists, playlist, album, artist or wave; [arg] is the query or id.
+     */
+    data class Ext(val source: String, val kind: String, val arg: String = "") : BrowseTarget()
 
     val needsAccount get() = this is Library || this is Likes || this is Wave || this is DataPlaylist
 
@@ -72,6 +77,12 @@ sealed class BrowseTarget {
 
 fun validId(id: String): Boolean =
     id.isNotEmpty() && id.length <= 160 && id.all { it.isLetterOrDigit() && it.code < 128 || it == '_' || it == '-' }
+
+/** Tracks of other services ride on the same ids, prefixed: `ym.<id>`, `vk.<owner>.<id>.<key>`. */
+fun isForeign(videoId: String?): Boolean = videoId != null && (videoId.startsWith("ym.") || videoId.startsWith("vk."))
+
+/** "ym" or "vk" for a foreign track, null for YouTube. */
+fun sourceOf(videoId: String?): String? = if (isForeign(videoId)) videoId!!.substringBefore('.') else null
 
 fun validVideoId(id: String): Boolean = id.length == 11 && validId(id)
 
@@ -167,7 +178,8 @@ fun track(
 
 /** Guest "Моя волна": the endless YouTube Music radio seeded by a track. */
 fun waveTarget(videoId: String, radio: BrowseTarget?): BrowseTarget =
-    radio ?: BrowseTarget.Watch(videoId, "RDAMVM$videoId", null)
+    sourceOf(videoId)?.let { BrowseTarget.Ext(it, "wave", videoId.substringAfter('.')) }
+        ?: radio ?: BrowseTarget.Watch(videoId, "RDAMVM$videoId", null)
 
 /** YouTube image URLs carry their size; ask for a larger square for the player cover. */
 fun largeThumbnail(url: String?, side: Int = 544): String? {

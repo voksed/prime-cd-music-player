@@ -33,7 +33,11 @@ class App : Application() {
     val pendingSection = kotlinx.coroutines.flow.MutableStateFlow<dev.primecd.ytm.BrowseTarget?>(null)
     val recommender by lazy { dev.primecd.library.Recommender(innerTube, history, dislikes) }
     val importer by lazy { dev.primecd.library.Importer(this, http) }
-    val catalog by lazy { Catalog(innerTube, dataApi, accounts, playlists, recommender, history, playLog) }
+    val yandex by lazy { dev.primecd.sources.YandexMusic(http, getSharedPreferences("yandex", MODE_PRIVATE)) }
+    val vk by lazy { dev.primecd.sources.VkMusic(http, getSharedPreferences("vk", MODE_PRIVATE)) }
+    /** Яндекс or VK by key ("ym", "vk"); null for YouTube. */
+    fun source(key: String?): dev.primecd.sources.MusicSource? = when (key) { "ym" -> yandex; "vk" -> vk; else -> null }
+    val catalog by lazy { Catalog(innerTube, dataApi, accounts, playlists, recommender, history, playLog, ::source) }
     val radio by lazy { RadioCatalog(http) }
     val lyrics by lazy { LyricsRepository(http, cacheDir) }
     val settings by lazy { Settings(getSharedPreferences("settings", MODE_PRIVATE)) }

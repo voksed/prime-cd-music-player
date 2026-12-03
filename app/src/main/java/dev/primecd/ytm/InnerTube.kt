@@ -84,7 +84,7 @@ class InnerTube(baseClient: OkHttpClient, private val cookies: () -> CookieJar? 
                 .put("isAudioOnly", true).put("enablePersistentPlaylistPanel", true)
                 .put("tunerSettingValue", "AUTOMIX_SETTING_NORMAL")
             is BrowseTarget.DataPlaylist, BrowseTarget.Mine, is BrowseTarget.LocalList,
-            BrowseTarget.History, is BrowseTarget.Stats -> throw YtmException.denied()
+            BrowseTarget.History, is BrowseTarget.Stats, is BrowseTarget.Ext -> throw YtmException.denied()
             is BrowseTarget.Video -> error("handled above")
         }
         if (target.needsAccount && cookies() == null) throw YtmException.denied()

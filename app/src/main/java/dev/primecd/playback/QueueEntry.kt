@@ -33,9 +33,16 @@ object QueueEntry {
             .build())
         .build()
 
+    /**
+     * VK streams are HLS: the address ends in `.m3u8` so the player picks the HLS source
+     * even after the item crossed the session and lost its MIME type.
+     */
+    private fun playableUri(videoId: String) = if (videoId.startsWith("vk.")) "ytm://$videoId/index.m3u8" else "ytm://$videoId"
+
     fun ytm(t: YtTrack): MediaItem = MediaItem.Builder()
         .setMediaId(YTM + t.videoId)
-        .setUri("ytm://${t.videoId}")
+        .setUri(playableUri(t.videoId))
+        .apply { if (t.videoId.startsWith("vk.")) setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8) }
         .setMediaMetadata(MediaMetadata.Builder()
             .setTitle(t.title).setArtist(t.artist)
             .setArtworkUri(dev.primecd.App.instance.covers.find(YTM + t.videoId) ?: largeThumbnail(t.thumbnail)?.let(Uri::parse))
@@ -61,7 +68,11 @@ object QueueEntry {
         val builder = item.buildUpon()
         when {
             id.startsWith(LOCAL) -> builder.setUri(id.removePrefix(LOCAL))
-            id.startsWith(YTM) -> builder.setUri("ytm://" + id.removePrefix(YTM))
+            id.startsWith(YTM) -> {
+                val videoId = id.removePrefix(YTM)
+                builder.setUri(playableUri(videoId))
+                if (videoId.startsWith("vk.")) builder.setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8)
+            }
             id.startsWith(RADIO) -> builder.setUri(id.removePrefix(RADIO))
             else -> item.requestMetadata.mediaUri?.let { builder.setUri(it) }
         }

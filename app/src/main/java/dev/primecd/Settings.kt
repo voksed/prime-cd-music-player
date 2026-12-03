@@ -56,6 +56,8 @@ class Settings(private val prefs: SharedPreferences) {
         fun set(v: String) { state.value = v; prefs.edit().putString(key, v).apply() }
     }
 
+    /** Online catalog of the «Онлайн» tab: "yt", "ym" (Яндекс Музыка) or "vk". */
+    val source = Line("source", "yt")
     /** The whole interface in monospace text, like a terminal. */
     val terminal = Flag("terminal", false)
     /** Equalizer: on/off and the band levels in millibels, comma separated. */

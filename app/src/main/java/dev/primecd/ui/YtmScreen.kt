@@ -80,11 +80,17 @@ data class YtmEntry(
     val loadingMore: Int? = null,
     /** Opened from a shared link to a single video: play it as soon as it loads. */
     val autoplay: Boolean = false,
+    /** The page needs this source's account ("ym", "vk"). */
+    val login: String? = null,
 )
+
+/** The first page of an online source. */
+fun homeOf(source: String): BrowseTarget = if (source == "yt") BrowseTarget.Home else BrowseTarget.Ext(source, "home")
 
 class YtmViewModel : ViewModel() {
     private val catalog = App.instance.catalog
-    val stack = MutableStateFlow(listOf(YtmEntry(BrowseTarget.Home, BrowseTarget.Home)))
+    private val start = homeOf(App.instance.settings.source.value)
+    val stack = MutableStateFlow(listOf(YtmEntry(start, start)))
 
     init { load() }
 
@@ -95,11 +101,15 @@ class YtmViewModel : ViewModel() {
 
     fun load() {
         val target = stack.value.last().target
-        update { it.copy(page = null, error = null) }
+        update { it.copy(page = null, error = null, login = null) }
         viewModelScope.launch {
             val result = runCatching { withContext(Dispatchers.IO) { catalog.page(target) } }
             if (stack.value.last().target != target) return@launch
-            update { e -> result.fold({ e.copy(page = it) }, { e.copy(error = it.message ?: "Ошибка загрузки") }) }
+            update { e ->
+                result.fold({ e.copy(page = it) }, {
+                    e.copy(error = it.message ?: "Ошибка загрузки", login = (it as? dev.primecd.sources.NeedLogin)?.source)
+                })
+            }
             val e = stack.value.last()
             if (e.autoplay) {
                 update { it.copy(autoplay = false) }
@@ -144,6 +154,13 @@ class YtmViewModel : ViewModel() {
     }
 
     fun search(input: String): String? {
+        val source = App.instance.settings.source.value
+        val text = input.trim()
+        // Words search the chosen service; a YouTube link still opens on YouTube.
+        if (source != "yt" && text.isNotEmpty() && !text.contains("://")) {
+            navigate(BrowseTarget.Ext(source, "search", text))
+            return null
+        }
         val target = BrowseTarget.fromInput(input).getOrElse { return it.message }
         navigate(target)
         return null
@@ -185,6 +202,9 @@ fun YtmScreen() {
     val entry = stack.last()
     val now by app.player.now.collectAsState()
     val session by app.accounts.session.collectAsState()
+    val source by app.settings.source.flow.collectAsState()
+    val yandexAccount by app.yandex.account.collectAsState()
+    val vkAccount by app.vk.account.collectAsState()
     var input by rememberSaveable { mutableStateOf("") }
     var inputError by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -193,7 +213,17 @@ fun YtmScreen() {
     LaunchedEffect(session) {
         if (session != seenSession) {
             seenSession = session
-            vm.section(if (session.signedIn) BrowseTarget.Library else BrowseTarget.Home)
+            if (source == "yt") vm.section(if (session.signedIn) BrowseTarget.Library else BrowseTarget.Home)
+        }
+    }
+    // The same for Яндекс and VK: a sign-in opens their home, a sign-out shows the sign-in.
+    var seenAccounts by remember { mutableStateOf(yandexAccount to vkAccount) }
+    LaunchedEffect(yandexAccount, vkAccount) {
+        val now = yandexAccount to vkAccount
+        if (now != seenAccounts) {
+            val changed = if (now.first != seenAccounts.first) "ym" else "vk"
+            seenAccounts = now
+            if (source == changed) vm.section(homeOf(source))
         }
     }
 
@@ -232,14 +262,24 @@ fun YtmScreen() {
             focus.clearFocus()
             keyboard?.hide()
         }
-        SearchField(input, { input = it; inputError = null; typing = true }, "Поиск или ссылка YouTube",
+        SourceSwitcher(source) { picked ->
+            app.settings.source.set(picked)
+            vm.section(homeOf(picked))
+        }
+        val hint = when (source) { "ym" -> "Поиск в Яндекс Музыке"; "vk" -> "Поиск в VK Музыке"; else -> "Поиск или ссылка YouTube" }
+        SearchField(input, { input = it; inputError = null; typing = true }, hint,
             onSubmit = { submit(input) },
             modifier = Modifier.onFocusChanged { focused = it.isFocused })
         if (focused && (typing || input.isEmpty())) SearchSuggestions(input) { submit(it) }
         inputError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 20.dp)) }
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (stack.size > 1) IconOrTerm(Icons.AutoMirrored.Filled.ArrowBack, "<", "Назад") { vm.back() }
-            val sections = buildList {
+            val sections = if (source != "yt") listOf(
+                "Главная" to BrowseTarget.Ext(source, "home"),
+                (if (source == "vk") "Моя музыка" else "Лайки") to BrowseTarget.Ext(source, "likes"),
+                "Плейлисты" to BrowseTarget.Ext(source, "playlists"),
+                "Мои" to BrowseTarget.Mine,
+            ) else buildList {
                 add("Главная" to BrowseTarget.Home)
                 add("Навигатор" to BrowseTarget.Explore)
                 add("Мои" to BrowseTarget.Mine)
@@ -254,7 +294,8 @@ fun YtmScreen() {
                 }
             }
             FilledTonalButton(shape = pill(), onClick = {
-                if (session is Session.Cookies) app.player.startWave(BrowseTarget.Wave)
+                if (source != "yt") app.player.startWave(BrowseTarget.Ext(source, "wave"))
+                else if (session is Session.Cookies) app.player.startWave(BrowseTarget.Wave)
                 else app.player.startWaveAnywhere(
                     entry.page?.shelves?.flatMap { it.items }?.filterIsInstance<YtmItem.Track>()?.firstOrNull()?.track?.videoId,
                 )
@@ -267,7 +308,13 @@ fun YtmScreen() {
 
         val page = entry.page
         when {
-            entry.error != null -> CenterMessage(entry.error) { FilledTonalButton(shape = pill(), onClick = { vm.load() }) { Text("Повторить") } }
+            entry.error != null -> CenterMessage(entry.error) {
+                when (entry.login) {
+                    "ym" -> YandexLoginButton(Modifier)
+                    "vk" -> VkLoginButton()
+                    else -> FilledTonalButton(shape = pill(), onClick = { vm.load() }) { Text("Повторить") }
+                }
+            }
             page == null -> CenterMessage("Загрузка каталога…", loading = true)
             else -> PageContent(entry, page, now?.mediaId, session, vm)
         }
@@ -308,14 +355,18 @@ private fun PageContent(entry: YtmEntry, page: YtmPage, nowId: String?, session:
                     IconOrTerm(Icons.Default.Delete, "del", "Удалить плейлист") { deleting = true }
                 }
                 // Any YouTube playlist or album can be kept on the phone as it is.
-                val keepable = entry.target is BrowseTarget.Playlist || entry.target is BrowseTarget.Browse || entry.target is BrowseTarget.DataPlaylist
+                val ext = entry.target as? BrowseTarget.Ext
+                val keepable = entry.target is BrowseTarget.Playlist || entry.target is BrowseTarget.Browse || entry.target is BrowseTarget.DataPlaylist ||
+                    ext?.kind in setOf("playlist", "album", "likes")
                 if (keepable && allTracks.isNotEmpty()) IconOrTerm(Icons.Default.LibraryAdd, "+", "Сохранить к себе") {
-                    val pl = app.playlists.create(page.title, allTracks.map { it.track }, "YouTube")
+                    val from = ext?.let { dev.primecd.sources.SourceKind.of(it.source).label } ?: "YouTube"
+                    val pl = app.playlists.create(page.title.substringBefore(" · "), allTracks.map { it.track }, from)
                     app.player.say("Сохранено в «Мои»: «${pl.name}», ${pl.tracks.size} треков")
                 }
                 // Everything on a playlist page, for listening without the network.
                 val downloadable = allTracks.size > 1 && entry.target !is BrowseTarget.Search &&
-                    entry.target != BrowseTarget.Home && entry.target != BrowseTarget.Explore && entry.target !is BrowseTarget.Stats
+                    entry.target != BrowseTarget.Home && entry.target != BrowseTarget.Explore && entry.target !is BrowseTarget.Stats &&
+                    allTracks.any { !dev.primecd.ytm.isForeign(it.track.videoId) }
                 if (downloadable) IconOrTerm(Icons.Default.Download, "dl", "Скачать всё") { app.downloads.downloadAll(allTracks.map { it.track }, page.title) }
                 // A collection page plays as a whole, like "Играть папку".
                 if (allTracks.size > 1 && entry.target !is BrowseTarget.Search) {

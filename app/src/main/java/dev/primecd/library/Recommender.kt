@@ -60,11 +60,12 @@ class Recommender(private val tube: InnerTube, private val history: History, pri
     private fun seeds(entries: List<History.Entry>): List<YtTrack> {
         val out = mutableListOf<YtTrack>()
         val artists = mutableSetOf<String>()
-        for (e in entries.take(40).filterNot { dislikes.blocks(it.track) }) {
+        // Mixes come from YouTube, so only YouTube tracks can seed them.
+        for (e in entries.take(40).filterNot { dislikes.blocks(it.track) || dev.primecd.ytm.isForeign(it.track.videoId) }) {
             if (artists.add(e.track.artist.lowercase().trim())) out += e.track
             if (out.size == 3) break
         }
-        entries.take(150).filter { it.plays >= 3 }.maxByOrNull { it.plays }?.track
+        entries.take(150).filter { it.plays >= 3 && !dev.primecd.ytm.isForeign(it.track.videoId) }.maxByOrNull { it.plays }?.track
             ?.takeIf { fav -> out.none { it.videoId == fav.videoId } }?.let(out::add)
         return out
     }

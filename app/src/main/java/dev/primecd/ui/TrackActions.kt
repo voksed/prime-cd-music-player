@@ -76,6 +76,10 @@ fun TrackMenu(
     val saved by app.downloads.saved.collectAsState()
     var open by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
+    // A track of Яндекс or VK: likes go to that account, downloads are YouTube-only.
+    val source = remember(track.videoId) { app.source(dev.primecd.ytm.sourceOf(track.videoId)) }
+    val sourceAccount by remember(source) { source?.account ?: kotlinx.coroutines.flow.MutableStateFlow(null) }.collectAsState()
+    val canLike = if (source != null) sourceAccount != null else session.writable
     Box {
         if (Term.on) TermButton("...", "Действия") { open = true }
         else IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreVert, "Действия", tint = Muted) }
@@ -87,7 +91,7 @@ fun TrackMenu(
             )
             val progress = downloads[track.videoId]
             val done = track.videoId in saved
-            DropdownMenuItem(
+            if (source == null) DropdownMenuItem(
                 text = { Text(when {
                     progress != null -> "Скачивается… ${(progress * 100).toInt()}%"
                     done -> "Скачано · играет без сети"
@@ -117,13 +121,13 @@ fun TrackMenu(
                     app.player.say("${track.artist} больше не попадёт в рекомендации и «Мою волну»")
                 },
             )
-            if (session.writable) {
+            if (canLike) {
                 DropdownMenuItem(
-                    text = { Text("Нравится") },
+                    text = { Text(if (source?.key == "vk") "Добавить в «Мою музыку»" else "Нравится") },
                     leadingIcon = { Icon(Icons.Default.Favorite, null) },
                     onClick = { open = false; runEdit(Mutation.Rate(track.videoId, true), "Добавлено в понравившиеся") },
                 )
-                DropdownMenuItem(
+                if (source?.key != "vk") DropdownMenuItem(
                     text = { Text("Убрать из понравившихся") },
                     leadingIcon = { Icon(Icons.Default.FavoriteBorder, null) },
                     onClick = { open = false; runEdit(Mutation.Rate(track.videoId, false), "Лайк убран") },

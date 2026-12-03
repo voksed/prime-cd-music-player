@@ -176,7 +176,7 @@ private fun Root() {
                     if (Term.on) TermTabs(tab) { tab = it } else NavigationBar(containerColor = Surface) {
                         listOf(
                             Triple("Локальные", Icons.Default.LibraryMusic, 0),
-                            Triple("YouTube Music", Icons.Default.PlayCircle, 1),
+                            Triple("Онлайн", Icons.Default.PlayCircle, 1),
                             Triple("Радио", Icons.Default.Radio, 2),
                             Triple("Настройки", Icons.Default.Settings, 3),
                         ).forEach { (label, icon, index) ->

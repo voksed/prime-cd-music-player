@@ -18,11 +18,14 @@ class Catalog(
     private val recommender: Recommender,
     private val history: dev.primecd.library.History,
     private val playLog: dev.primecd.library.PlayLog,
+    private val sources: (String?) -> dev.primecd.sources.MusicSource?,
 ) {
 
     val session get() = store.session.value
 
     fun page(target: BrowseTarget, continuation: String? = null): YtmPage {
+        if (target is BrowseTarget.Ext)
+            return (sources(target.source) ?: throw YtmException("Неизвестный источник")).page(target, continuation)
         when (target) {
             BrowseTarget.Mine -> return minePage()
             is BrowseTarget.LocalList -> return localPage(target.id)
@@ -93,7 +96,7 @@ class Catalog(
         val shelves = mutableListOf<YtmShelf>()
         val tracks = plays.groupBy { it.videoId }.entries.sortedByDescending { it.value.size }.take(15).map { (id, list) ->
             val track = known[id]?.track ?: YtTrack(id, list.first().title, list.first().artist,
-                list.first().durationMs.takeIf { it > 0 }, "https://i.ytimg.com/vi/$id/hqdefault.jpg")
+                list.first().durationMs.takeIf { it > 0 }, if (isForeign(id)) null else "https://i.ytimg.com/vi/$id/hqdefault.jpg")
             YtmItem.Track(track, null, note = times(list.size))
         }
         val artists = plays.groupBy { it.artist.removeSuffix(" - Topic") }.entries.sortedByDescending { it.value.size }.take(10).map { (artist, list) ->
@@ -133,6 +136,10 @@ class Catalog(
                 is Mutation.Remove -> playlists.remove(local.id, action.videoId)
                 else -> {}
             }
+            return
+        }
+        if (action is Mutation.Rate && isForeign(action.videoId)) {
+            sources(sourceOf(action.videoId))!!.like(action.videoId.substringAfter('.'), action.liked)
             return
         }
         remoteMutate(action)

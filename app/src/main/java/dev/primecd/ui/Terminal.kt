@@ -135,7 +135,7 @@ fun TermTabs(selected: Int, onSelect: (Int) -> Unit) {
         Modifier.fillMaxWidth().background(Surface).navigationBarsPadding().padding(vertical = 4.dp),
         horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceEvenly,
     ) {
-        listOf("1 Файлы" to "Локальные", "2 YouTube" to "YouTube Music", "3 Радио" to "Радио", "4 Опции" to "Настройки")
+        listOf("1 Файлы" to "Локальные", "2 Онлайн" to "Онлайн", "3 Радио" to "Радио", "4 Опции" to "Настройки")
             .forEachIndexed { i, (label, name) -> TermButton(label, name, active = i == selected, size = 13.sp) { onSelect(i) } }
     }
 }

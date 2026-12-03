@@ -5,7 +5,7 @@ plugins {
 }
 
 // Release version: `-PappVersion=0.4.1` (CI passes the tag without "v"); versionCode follows it.
-val appVersion = (findProperty("appVersion") as String?)?.takeIf { it.isNotBlank() } ?: "0.6.0"
+val appVersion = (findProperty("appVersion") as String?)?.takeIf { it.isNotBlank() } ?: "0.7.0"
 val appVersionCode = appVersion.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
     .let { (it.getOrElse(0) { 0 } * 10000) + (it.getOrElse(1) { 0 } * 100) + it.getOrElse(2) { 0 } }
     .coerceAtLeast(1)
@@ -67,6 +67,7 @@ dependencies {
 
     val media3 = "1.5.1"
     implementation("androidx.media3:media3-exoplayer:$media3")
+    implementation("androidx.media3:media3-exoplayer-hls:$media3")
     implementation("androidx.media3:media3-session:$media3")
     implementation("androidx.media3:media3-datasource-okhttp:$media3")
 

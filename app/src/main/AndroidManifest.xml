@@ -71,6 +71,11 @@
             android:exported="false"
             android:label="Вход в YouTube Music" />
 
+        <activity
+            android:name=".ui.TokenLoginActivity"
+            android:exported="false"
+            android:label="Вход" />
+
         <receiver
             android:name=".update.InstallReceiver"
             android:exported="false" />

@@ -32,11 +32,15 @@ data class NowPlaying(
     val artwork: String?,
     val durationMs: Long,
     val isRadio: Boolean,
+    /** Played through the `ytm:` pipeline: YouTube, Яндекс or VK. */
     val isYtm: Boolean,
     val path: String?,
     /** Local album id, for album-wide custom covers. */
     val albumId: Long? = null,
 )
+
+/** A YouTube track proper, not one of Яндекс or VK. */
+val NowPlaying.isYouTube get() = isYtm && !dev.primecd.ytm.isForeign(mediaId.removePrefix("ytm:"))
 
 data class Progress(val positionMs: Long = 0, val durationMs: Long = 0, val bufferedMs: Long = 0)
 
@@ -131,7 +135,7 @@ class PlayerHub(private val app: App) {
                 runCatching { dev.primecd.ui.NowWidget.update(app, n, p) }
             }
         }
-        app.lastFm.follow(scope, now, playing) { n -> if (n.isYtm) cleanVideoTitle(n.title, n.artist) else n.title to n.artist }
+        app.lastFm.follow(scope, now, playing) { n -> if (n.isYouTube) cleanVideoTitle(n.title, n.artist) else n.title to n.artist }
     }
 
     fun connect() {
@@ -218,7 +222,7 @@ class PlayerHub(private val app: App) {
             _lyrics.value = LyricsState.Unavailable
         } else {
             _lyrics.value = LyricsState.Loading
-            val (title, artist) = if (now.isYtm) cleanVideoTitle(now.title, now.artist) else now.title to now.artist
+            val (title, artist) = if (now.isYouTube) cleanVideoTitle(now.title, now.artist) else now.title to now.artist
             val req = LyricsRequest(now.mediaId, title, artist, now.album, now.durationMs.takeIf { it > 0 }, now.path)
             lyricsJob = scope.launch {
                 _lyrics.value = withContext(Dispatchers.IO) { app.lyrics.load(req) }
@@ -226,8 +230,9 @@ class PlayerHub(private val app: App) {
         }
         if (now.isYtm) {
             val id = now.mediaId.removePrefix("ytm:")
-            seedPrefs.edit().putString("last", id).apply()
-            val thumb = now.artwork?.takeIf { it.startsWith("https://") } ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
+            if (now.isYouTube) seedPrefs.edit().putString("last", id).apply()
+            else if (id.startsWith("ym.") && !app.yandex.hasPlus) _status.value = "Без Яндекс Плюса треки играют по 30 секунд"
+            val thumb = now.artwork?.takeIf { it.startsWith("https://") } ?: if (now.isYouTube) "https://i.ytimg.com/vi/$id/hqdefault.jpg" else null
             val track = dev.primecd.ytm.YtTrack(id, now.title, now.artist, now.durationMs.takeIf { it > 0 }, thumb)
             // A link opened without the network has no real title yet: it would name a whole shelf of recommendations.
             if (!track.title.startsWith(dev.primecd.ytm.InnerTube.UNTITLED))
@@ -360,7 +365,7 @@ class PlayerHub(private val app: App) {
      * played, else [fallbackSeed] (e.g. the first track on screen), else today's first hit.
      */
     fun startWaveAnywhere(fallbackSeed: String?) {
-        val playing = _now.value?.takeIf { it.isYtm }?.mediaId?.removePrefix("ytm:")
+        val playing = _now.value?.takeIf { it.isYouTube }?.mediaId?.removePrefix("ytm:")
         val seed = playing ?: seedPrefs.getString("last", null) ?: fallbackSeed
         if (seed != null) { startWave(dev.primecd.ytm.waveTarget(seed, null)); return }
         _status.value = "Загружаю «Мою волну»…"
