@@ -1,0 +1,91 @@
+name: Build & Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Выпустить релиз этой версии (например 0.6.1). Пусто — только сборка."
+        required: false
+
+permissions:
+  contents: write
+
+env:
+  # Tag push: v0.6.1 → 0.6.1. Manual run: the version input. Otherwise empty (no release).
+  RELEASE_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.version }}
+
+jobs:
+  apk:
+    name: APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Version
+        id: version
+        run: |
+          # Release builds take the requested version; other builds keep the one in build.gradle.kts.
+          v="${RELEASE_VERSION#v}"
+          echo "args=${v:+-PappVersion=$v}" >> "$GITHUB_OUTPUT"
+      - name: Release signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "ANDROID_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          elif [ -n "$RELEASE_VERSION" ]; then
+            # A release signed with a throwaway key could never update the installed app.
+            echo "::error::Нет секрета ANDROID_KEYSTORE_BASE64: релизный APK без постоянного ключа не обновится поверх прошлого"
+            exit 1
+          else
+            echo "::warning::Секретов подписи нет — APK подписан отладочным ключом (только для проверки)"
+          fi
+      - name: Tests
+        run: chmod +x gradlew && ./gradlew --no-daemon testDebugUnitTest
+      - name: Build release APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon assembleRelease ${{ steps.version.outputs.args }}
+      - name: Prepare artifact
+        run: |
+          mkdir -p release-assets
+          cp app/build/outputs/apk/release/app-release.apk release-assets/prime-cd.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prime-cd
+          path: release-assets/prime-cd.apk
+
+  release:
+    name: Publish GitHub Release
+    if: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.version != '' }}
+    needs: [apk]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Tag
+        id: tag
+        run: |
+          v="${RELEASE_VERSION#v}"
+          echo "tag=v$v" >> "$GITHUB_OUTPUT"
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.tag }}
+          name: Prime CD ${{ steps.tag.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
+          files: artifacts/prime-cd.apk
