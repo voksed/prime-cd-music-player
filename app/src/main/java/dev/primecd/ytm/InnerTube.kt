@@ -266,10 +266,10 @@ class InnerTube(baseClient: OkHttpClient, private val cookies: () -> CookieJar? 
      * words of the title and the artist, length when known, and no covers or live takes
      * unless that is what was asked for. Null if nothing is close enough.
      */
-    fun match(artist: String, title: String, durationMs: Long?): YtTrack? {
+    fun match(artist: String, title: String, durationMs: Long?, search: (String) -> List<YtTrack> = ::searchTracks): YtTrack? {
         val query = listOf(artist, title).filter { it.isNotBlank() }.joinToString(" ")
         if (query.isBlank()) return null
-        val candidates = searchTracks(query).take(10)
+        val candidates = search(query).take(10)
         // A one-letter title ("L") is all there is to go by.
         val wantTitle = words(title).ifEmpty { title.lowercase().split(NON_WORD).filter { it.isNotEmpty() }.toSet() }
         val wantArtist = words(artist)
@@ -297,7 +297,7 @@ class InnerTube(baseClient: OkHttpClient, private val cookies: () -> CookieJar? 
         best?.takeIf { it.first >= 1.6 }?.let { return it.second }
         // "Last Christmas (из фильма …)": the note in brackets is often not on YouTube.
         val bare = title.replace(Regex("\\s*[(\\[][^)\\]]*[)\\]]"), "").trim()
-        return if (bare.isNotEmpty() && bare != title) match(artist, bare, durationMs) else null
+        return if (bare.isNotEmpty() && bare != title) match(artist, bare, durationMs, search) else null
     }
 
     private fun words(s: String): Set<String> =

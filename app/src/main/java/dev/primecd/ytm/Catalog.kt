@@ -51,9 +51,16 @@ class Catalog(
 
     private fun minePage(): YtmPage {
         val lists = playlists.all.value
+        val saved = dev.primecd.App.instance.downloads.saved.value
         val items = lists.map { pl ->
+            val offline = pl.tracks.count { it.videoId in saved }
+            val downloaded = when {
+                offline == 0 -> null
+                offline == pl.tracks.size -> "скачан"
+                else -> "скачано $offline"
+            }
             YtmItem.Collection(pl.name,
-                listOfNotNull("${pl.tracks.size} ${plural(pl.tracks.size)}", pl.source?.let { "из $it" }).joinToString(" · "),
+                listOfNotNull("${pl.tracks.size} ${plural(pl.tracks.size)}", pl.source?.let { "из $it" }, downloaded).joinToString(" · "),
                 pl.tracks.firstOrNull()?.thumbnail, BrowseTarget.LocalList(pl.id), editable = true)
         }
         return YtmPage(title = "Мои плейлисты", shelves = if (items.isEmpty()) mutableListOf() else mutableListOf(YtmShelf("На телефоне", items, null)))

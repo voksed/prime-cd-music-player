@@ -228,6 +228,10 @@ class VkMusic(private val http: OkHttpClient, private val prefs: SharedPreferenc
         return Stream(url, hls = url.contains(".m3u8"))
     }
 
+    override fun searchTracks(query: String): List<YtTrack> =
+        response("audio.search", mapOf("q" to query, "count" to "10", "auto_complete" to "1"))
+            .optJSONArray("items").objects().mapNotNull(::track)
+
     override fun like(id: String, liked: Boolean) {
         if (!liked) throw YtmException("Удалить трек из «Моей музыки» можно в самом VK")
         val parts = id.split('.')

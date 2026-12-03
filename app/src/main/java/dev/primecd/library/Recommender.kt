@@ -28,8 +28,10 @@ class Recommender(private val tube: InnerTube, private val history: History, pri
         val mixes = runBlocking(Dispatchers.IO) {
             seeds.map { seed ->
                 async {
-                    runCatching { tube.youtubeMix(seed.videoId, "RD${seed.videoId}") }.getOrDefault(emptyList())
-                        .map { it.track }.filter { it.videoId != seed.videoId && !dislikes.blocks(it) }
+                    // Mixes come from YouTube: a track of Яндекс or VK seeds them through its YouTube twin.
+                    val id = youtubeId(seed) ?: return@async emptyList()
+                    runCatching { tube.youtubeMix(id, "RD$id") }.getOrDefault(emptyList())
+                        .map { it.track }.filter { it.videoId != id && it.videoId != seed.videoId && !dislikes.blocks(it) }
                 }
             }.awaitAll()
         }
@@ -60,17 +62,24 @@ class Recommender(private val tube: InnerTube, private val history: History, pri
     private fun seeds(entries: List<History.Entry>): List<YtTrack> {
         val out = mutableListOf<YtTrack>()
         val artists = mutableSetOf<String>()
-        // Mixes come from YouTube, so only YouTube tracks can seed them.
-        for (e in entries.take(40).filterNot { dislikes.blocks(it.track) || dev.primecd.ytm.isForeign(it.track.videoId) }) {
+        for (e in entries.take(40).filterNot { dislikes.blocks(it.track) }) {
             if (artists.add(e.track.artist.lowercase().trim())) out += e.track
             if (out.size == 3) break
         }
-        entries.take(150).filter { it.plays >= 3 && !dev.primecd.ytm.isForeign(it.track.videoId) }.maxByOrNull { it.plays }?.track
+        entries.take(150).filter { it.plays >= 3 }.maxByOrNull { it.plays }?.track
             ?.takeIf { fav -> out.none { it.videoId == fav.videoId } }?.let(out::add)
         return out
     }
 
     private fun item(t: YtTrack) = YtmItem.Track(t, null)
+
+    private val twins = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    private fun youtubeId(t: YtTrack): String? {
+        if (!dev.primecd.ytm.isForeign(t.videoId)) return t.videoId
+        twins[t.videoId]?.let { return it }
+        return runCatching { tube.match(t.artist, t.title, t.durationMs)?.videoId }.getOrNull()?.also { twins[t.videoId] = it }
+    }
 
     fun invalidate() { cache = null }
 

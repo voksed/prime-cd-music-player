@@ -97,13 +97,19 @@ class Importer(private val app: App, private val http: OkHttpClient) {
         val found = AtomicInteger()
         _progress.value = Progress(title, 0, total, 0)
         val gate = Semaphore(PARALLEL)
+        // Tracks are looked up in the service chosen in «Онлайн» (VK only once signed in), else on YouTube.
+        val chosen = app.source(app.settings.source.value)?.takeIf { it.key == "ym" || it.account.value != null }
+        val find: (Wanted) -> YtTrack? = { w ->
+            if (chosen != null) app.innerTube.match(w.artist, w.title, w.durationMs, chosen::searchTracks)
+            else app.innerTube.match(w.artist, w.title, w.durationMs)
+        }
         val results = kotlinx.coroutines.coroutineScope {
             source.wanted.map { w ->
                 async(Dispatchers.IO) {
                     gate.withPermit {
                         // One more try after a pause: a busy network drops a search now and then.
-                        val hit = runCatching { app.innerTube.match(w.artist, w.title, w.durationMs) }
-                            .recoverCatching { kotlinx.coroutines.delay(1500); app.innerTube.match(w.artist, w.title, w.durationMs) }
+                        val hit = runCatching { find(w) }
+                            .recoverCatching { kotlinx.coroutines.delay(1500); find(w) }
                             .getOrNull()
                         if (hit != null) found.incrementAndGet()
                         _progress.value = Progress(title, done.incrementAndGet(), total, found.get())

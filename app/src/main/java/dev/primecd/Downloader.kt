@@ -49,7 +49,6 @@ class Downloader(private val context: Context, http: OkHttpClient, private val t
     private val gate = Semaphore(2)
 
     fun download(track: YtTrack) {
-        if (dev.primecd.ytm.isForeign(track.videoId)) { _messages.value = ONLY_YOUTUBE; return }
         if (track.videoId in _active.value) return
         _active.value = _active.value + (track.videoId to 0f)
         _messages.value = "Скачиваю «${track.title}»…"
@@ -65,22 +64,25 @@ class Downloader(private val context: Context, http: OkHttpClient, private val t
     }
 
     /** A whole playlist, two at a time, skipping what is already on the phone. One message at the end. */
-    fun downloadAll(tracks: List<YtTrack>, name: String) {
-        if (tracks.all { dev.primecd.ytm.isForeign(it.videoId) }) { _messages.value = ONLY_YOUTUBE; return }
-        val todo = tracks.distinctBy { it.videoId }.filter { !dev.primecd.ytm.isForeign(it.videoId) && localUri(it.videoId) == null && it.videoId !in _active.value }
-        if (todo.isEmpty()) { _messages.value = "«$name» уже скачан"; return }
-        _messages.value = "Скачиваю «$name»: ${todo.size} треков. Прогресс — в меню ⋮ у треков"
+    /** [note] goes after the first message, e.g. where the playlist was kept. */
+    fun downloadAll(tracks: List<YtTrack>, name: String, note: String? = null) {
+        val todo = tracks.distinctBy { it.videoId }.filter { localUri(it.videoId) == null && it.videoId !in _active.value }
+        if (todo.isEmpty()) { _messages.value = "«$name» уже скачан" + (note?.let { " · $it" } ?: ""); return }
+        _messages.value = "Скачиваю «$name»: ${todo.size} треков" + (note?.let { " · $it" } ?: ". Прогресс — в меню ⋮ у треков")
         _active.value = _active.value + todo.associate { it.videoId to 0f }
         scope.launch {
             val results = todo.map { t ->
                 async {
                     val r = runCatching { gate.withPermit { save(t) } }
+                    r.exceptionOrNull()?.let { android.util.Log.w("Downloader", "download ${t.videoId} failed", it) }
                     _active.value = _active.value - t.videoId
-                    r.isSuccess
+                    r.exceptionOrNull()
                 }
             }.awaitAll()
-            val ok = results.count { it }
-            _messages.value = "«$name»: скачано $ok из ${todo.size}" + if (ok < todo.size) " · остальные не удались, попробуй ещё раз" else ""
+            val ok = results.count { it == null }
+            val reason = results.firstNotNullOfOrNull { it?.message }
+            _messages.value = "«$name»: скачано $ok из ${todo.size}" +
+                if (ok < todo.size) " · не удалось" + (reason?.let { ": $it" } ?: ", попробуй ещё раз") else ""
         }
     }
 
@@ -129,7 +131,36 @@ class Downloader(private val context: Context, http: OkHttpClient, private val t
         return info.format.mime
     }
 
+    /** Song and artist for the file: YouTube titles carry the artist, other services keep them apart. */
+    private fun names(track: YtTrack): Pair<String, String> =
+        if (dev.primecd.ytm.isForeign(track.videoId)) track.title to track.artist
+        else dev.primecd.playback.cleanVideoTitle(track.title, track.artist)
+
+    /** A track of Яндекс (MP3) or VK (HLS, put together into one MP3), tagged with ID3. */
+    private fun saveForeign(track: YtTrack, source: dev.primecd.sources.MusicSource): String {
+        val stream = source.stream(track.videoId.substringAfter('.'))
+        if (stream.preview) throw IOException("без Яндекс Плюса Яндекс отдаёт только 30 секунд")
+        val temp = File(context.cacheDir, "download-${track.videoId}.part")
+        val tagged = File(context.cacheDir, "download-${track.videoId}.tagged")
+        try {
+            val format = if (stream.hls) temp.outputStream().buffered().use { out ->
+                val headers = if (source.key == "vk") mapOf("User-Agent" to dev.primecd.sources.VkMusic.UA) else emptyMap()
+                dev.primecd.library.HlsAudio.download(client, stream.url, headers, out) { _active.value = _active.value + (track.videoId to it) }
+            } else {
+                temp.outputStream().use { fetch(stream.url, it, track.videoId) }
+                dev.primecd.library.HlsAudio.Format.MP3
+            }
+            val file = runCatching { dev.primecd.library.Id3Tags.write(temp, tagged, tagsOf(track)); tagged }
+                .getOrElse { android.util.Log.w("Downloader", "id3", it); temp }
+            return store(track, file, format.mime)
+        } finally {
+            temp.delete()
+            tagged.delete()
+        }
+    }
+
     private fun save(track: YtTrack): String {
+        dev.primecd.App.instance.source(dev.primecd.ytm.sourceOf(track.videoId))?.let { return saveForeign(track, it) }
         val temp = File(context.cacheDir, "download-${track.videoId}.part")
         // SABR gets the whole file; the direct URL is the fallback (YouTube may cut it at 1 MiB).
         val mime = runCatching { fetchSabr(track.videoId, temp) }.getOrElse { sabrError ->
@@ -150,7 +181,11 @@ class Downloader(private val context: Context, http: OkHttpClient, private val t
 
     /** Title, artist, cover and lyrics inside the M4A, for any player that reads the file. */
     private fun tag(track: YtTrack, src: File, dst: File): Boolean = runCatching {
-        val (song, artist) = dev.primecd.playback.cleanVideoTitle(track.title, track.artist)
+        dev.primecd.library.Mp4Tags.write(src, dst, tagsOf(track))
+    }.getOrElse { android.util.Log.w("Downloader", "tags", it); false }
+
+    private fun tagsOf(track: YtTrack): dev.primecd.library.Mp4Tags.Tags {
+        val (song, artist) = names(track)
         val lyrics = runCatching {
             when (val l = dev.primecd.App.instance.lyrics.load(dev.primecd.lyrics.LyricsRequest(
                 "ytm:${track.videoId}", song, artist, "", track.durationMs, null))) {
@@ -159,14 +194,15 @@ class Downloader(private val context: Context, http: OkHttpClient, private val t
                 else -> null
             }
         }.getOrNull()
-        dev.primecd.library.Mp4Tags.write(src, dst, dev.primecd.library.Mp4Tags.Tags(song, artist, null, cover(track), lyrics))
-    }.getOrElse { android.util.Log.w("Downloader", "tags", it); false }
+        return dev.primecd.library.Mp4Tags.Tags(song, artist, null, cover(track), lyrics)
+    }
 
     /** A square JPEG cover: the custom one if set, else the YouTube artwork, letterbox cropped. */
     private fun cover(track: YtTrack): ByteArray? = runCatching {
         val custom = dev.primecd.App.instance.covers.find("ytm:${track.videoId}")
         val bytes = if (custom != null) context.contentResolver.openInputStream(custom)!!.use { it.readBytes() } else {
-            val url = dev.primecd.ytm.largeThumbnail(track.thumbnail, 800) ?: "https://i.ytimg.com/vi/${track.videoId}/hqdefault.jpg"
+            val url = dev.primecd.ytm.largeThumbnail(track.thumbnail, 800)
+                ?: if (dev.primecd.ytm.isForeign(track.videoId)) return null else "https://i.ytimg.com/vi/${track.videoId}/hqdefault.jpg"
             client.newCall(Request.Builder().url(url).build()).execute().use { it.body!!.bytes() }
         }
         val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
@@ -181,9 +217,9 @@ class Downloader(private val context: Context, http: OkHttpClient, private val t
     private fun store(track: YtTrack, temp: File, mime: String): String {
         val audio = object { val mime = mime }
         // "Artist - Song (Official Video)" from a channel named "Artist" becomes "Artist - Song".
-        val (song, artist) = dev.primecd.playback.cleanVideoTitle(track.title, track.artist)
+        val (song, artist) = names(track)
         val name = sanitize(listOf(artist, song).filter { it.isNotBlank() && it != "YouTube Music" }.joinToString(" - ")) +
-            if (audio.mime == "audio/mp4") ".m4a" else ".webm"
+            when (audio.mime) { "audio/mp4" -> ".m4a"; "audio/mpeg" -> ".mp3"; "audio/aac" -> ".aac"; else -> ".webm" }
         if (Build.VERSION.SDK_INT >= 29) {
             val values = ContentValues().apply {
                 put(MediaStore.Audio.Media.DISPLAY_NAME, name)
@@ -256,7 +292,6 @@ class Downloader(private val context: Context, http: OkHttpClient, private val t
     companion object {
         /** Folder under Music/ where downloads go. */
         const val FOLDER = "Prime CD"
-        private const val ONLY_YOUTUBE = "Скачивание пока работает только для треков YouTube"
         private const val CHUNK = 1L shl 20
     }
 }

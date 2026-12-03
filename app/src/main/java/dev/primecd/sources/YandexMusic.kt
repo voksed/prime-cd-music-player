@@ -275,17 +275,32 @@ class YandexMusic(private val http: OkHttpClient, private val prefs: SharedPrefe
 
     /**
      * «Моя волна» of Яндекс (or the station of one track, [seed]). The continuation is the
-     * last track handed out: the station continues after it.
+     * last track handed out: the station continues after it. Without an account, which the
+     * stations need, the wave walks from track to similar track instead.
      */
     private fun wave(seed: String, continuation: String?): YtmPage {
-        if (token == null) needLogin()
-        val station = if (seed.isBlank()) "user:onyourwave" else "track:$seed"
-        val query = mutableMapOf("settings2" to "true")
-        continuation?.let { query["queue"] = it }
-        val seq = get("rotor/station/$station/tracks", query).getJSONObject("result").optJSONArray("sequence").objects()
-        val items = seq.mapNotNull { track(it.optJSONObject("track"))?.let(::tracksItem) }
-        val last = items.lastOrNull()?.track?.videoId?.removePrefix("ym.")
-        return YtmPage(title = "Моя волна", shelves = mutableListOf(YtmShelf("Моя волна", items, last)))
+        val items = if (token == null) similarWave(seed, continuation) else {
+            val station = if (seed.isBlank()) "user:onyourwave" else "track:$seed"
+            val query = mutableMapOf("settings2" to "true")
+            continuation?.let { query["queue"] = it }
+            get("rotor/station/$station/tracks", query).getJSONObject("result").optJSONArray("sequence").objects()
+                .mapNotNull { track(it.optJSONObject("track"))?.let(::tracksItem) }
+        }
+        // "Волна от трека" starts with that track, so a playing one keeps playing.
+        val withSeed = if (continuation == null && seed.isNotBlank() && items.none { it.track.videoId == "ym.$seed" })
+            fetchTracks(listOf(seed)) + items else items
+        val last = withSeed.lastOrNull()?.track?.videoId?.removePrefix("ym.")
+        return YtmPage(title = "Моя волна", shelves = mutableListOf(YtmShelf("Моя волна", withSeed, last)))
+    }
+
+    private fun similarWave(seed: String, continuation: String?): List<YtmItem.Track> {
+        val from = continuation ?: seed.ifBlank {
+            get("landing3/chart").optJSONObject("result")?.optJSONObject("chart")?.optJSONArray("tracks").objects()
+                .shuffled().firstNotNullOfOrNull { it.optJSONObject("track")?.opt("id")?.toString() }
+                ?: throw YtmException("Не из чего начать волну")
+        }
+        return get("tracks/$from/similar").optJSONObject("result")?.optJSONArray("similarTracks").objects()
+            .mapNotNull { track(it)?.let(::tracksItem) }.shuffled()
     }
 
     // --- Playback -----------------------------------------------------------------------
@@ -305,6 +320,10 @@ class YandexMusic(private val http: OkHttpClient, private val prefs: SharedPrefe
         val sign = md5(SALT + path.substring(1) + tag("s"))
         return Stream("https://$host/get-mp3/$sign/${tag("ts")}$path", hls = false, preview = best.optBoolean("preview"))
     }
+
+    override fun searchTracks(query: String): List<YtTrack> =
+        get("search", mapOf("text" to query, "type" to "track", "page" to "0", "nocorrect" to "false"))
+            .getJSONObject("result").optJSONObject("tracks")?.optJSONArray("results").objects().mapNotNull(::track)
 
     override fun like(id: String, liked: Boolean) {
         request("users/${me()}/likes/tracks/${if (liked) "add-multiple" else "remove"}", form = mapOf("track-ids" to id))

@@ -91,7 +91,7 @@ fun TrackMenu(
             )
             val progress = downloads[track.videoId]
             val done = track.videoId in saved
-            if (source == null) DropdownMenuItem(
+            DropdownMenuItem(
                 text = { Text(when {
                     progress != null -> "Скачивается… ${(progress * 100).toInt()}%"
                     done -> "Скачано · играет без сети"

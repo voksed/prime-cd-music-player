@@ -92,6 +92,20 @@ class PlaylistStore(private val file: File) {
         return pl
     }
 
+    /**
+     * The phone's copy of a playlist from a service: the one kept before under this name and
+     * source gets the new tracks, otherwise a new one is made. Downloading a playlist keeps it
+     * this way, so its tracks stay together and play from the phone.
+     */
+    @Synchronized
+    fun keep(name: String, tracks: List<YtTrack>, source: String?): LocalPlaylist {
+        val old = _all.value.firstOrNull { it.name == name.trim() && it.source == source } ?: return create(name, tracks, source)
+        val known = old.tracks.map { it.videoId }.toSet()
+        val updated = old.copy(tracks = old.tracks + tracks.distinctBy { it.videoId }.filter { it.videoId !in known })
+        replace(updated)
+        return updated
+    }
+
     /** Adds a track unless it is already there; false if it was. */
     @Synchronized
     fun add(id: String, track: YtTrack): Boolean {

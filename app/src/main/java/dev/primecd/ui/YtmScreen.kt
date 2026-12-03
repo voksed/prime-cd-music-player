@@ -244,7 +244,8 @@ fun YtmScreen() {
 
     // The phone's playlists change under the page: an import finishes, a track is added.
     val localLists by app.playlists.all.collectAsState()
-    LaunchedEffect(localLists) {
+    val downloaded by app.downloads.saved.collectAsState()
+    LaunchedEffect(localLists, downloaded) {
         val t = vm.stack.value.last().target
         if (t == BrowseTarget.Mine || t is BrowseTarget.LocalList) vm.refresh()
     }
@@ -366,8 +367,17 @@ private fun PageContent(entry: YtmEntry, page: YtmPage, nowId: String?, session:
                 // Everything on a playlist page, for listening without the network.
                 val downloadable = allTracks.size > 1 && entry.target !is BrowseTarget.Search &&
                     entry.target != BrowseTarget.Home && entry.target != BrowseTarget.Explore && entry.target !is BrowseTarget.Stats &&
-                    allTracks.any { !dev.primecd.ytm.isForeign(it.track.videoId) }
-                if (downloadable) IconOrTerm(Icons.Default.Download, "dl", "Скачать всё") { app.downloads.downloadAll(allTracks.map { it.track }, page.title) }
+                    (ext == null || ext.kind in setOf("playlist", "album", "likes"))
+                if (downloadable) IconOrTerm(Icons.Default.Download, "dl", "Скачать всё") {
+                    val tracks = allTracks.map { it.track }
+                    if (local != null) app.downloads.downloadAll(tracks, page.title)
+                    else {
+                        // A playlist of a service is kept in «Мои» too: the downloaded tracks stay together there, offline.
+                        val from = ext?.let { dev.primecd.sources.SourceKind.of(it.source).label } ?: "YouTube"
+                        val pl = app.playlists.keep(page.title.substringBefore(" · "), tracks, from)
+                        app.downloads.downloadAll(tracks, pl.name, "плейлист сохранён в «Мои»")
+                    }
+                }
                 // A collection page plays as a whole, like "Играть папку".
                 if (allTracks.size > 1 && entry.target !is BrowseTarget.Search) {
                     IconOrTerm(Icons.Default.Shuffle, "shf", "Перемешать") { app.player.play(allTracks.shuffled().map { QueueEntry.ytm(it.track) }) }

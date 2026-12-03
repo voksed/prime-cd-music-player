@@ -60,7 +60,9 @@ fun ImportDialog(onDismiss: () -> Unit) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Вставь ссылку на открытый плейлист или альбом: Spotify, Яндекс Музыка, Apple Music, Deezer, YouTube. " +
-                    "Или список треков, по одному в строке: «Исполнитель - Название».",
+                    "Или список треков, по одному в строке: «Исполнитель - Название». " +
+                    "Треки ищутся в сервисе, выбранном во вкладке «Онлайн»: " +
+                    dev.primecd.sources.SourceKind.of(App.instance.settings.source.value).label + ".",
                     style = MaterialTheme.typography.bodyMedium)
                 OutlinedTextField(input, { input = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp, max = 220.dp),
                     placeholder = { Text("https://open.spotify.com/playlist/…") })
@@ -97,7 +99,7 @@ fun ImportProgressCard(modifier: Modifier = Modifier) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(p.title, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    Text(if (p.total == 0) "Читаю список…" else "Ищу на YouTube: ${p.done} из ${p.total} · найдено ${p.found}",
+                    Text(if (p.total == 0) "Читаю список…" else "Ищу треки: ${p.done} из ${p.total} · найдено ${p.found}",
                         style = MaterialTheme.typography.bodySmall, color = Muted)
                 }
                 IconButton(onClick = { app.importer.cancel() }) { Icon(Icons.Default.Close, "Остановить") }
