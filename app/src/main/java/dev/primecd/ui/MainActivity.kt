@@ -167,13 +167,14 @@ private fun Root() {
         tab = 1
     }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().lookBackdrop()) {
         Scaffold(
-            containerColor = Background,
+            containerColor = if (Term.aero || Term.metal) androidx.compose.ui.graphics.Color.Transparent else Background,
+            contentColor = OnBackground,
             bottomBar = {
                 Column {
                     MiniPlayer(onOpen = { playerOpen = true })
-                    if (Term.on) TermTabs(tab) { tab = it } else NavigationBar(containerColor = Surface) {
+                    if (Term.on) TermTabs(tab) { tab = it } else NavigationBar(containerColor = if (Term.aero) Surface.copy(alpha = 0.78f) else Surface) {
                         listOf(
                             Triple("Локальные", Icons.Default.LibraryMusic, 0),
                             Triple("Онлайн", Icons.Default.PlayCircle, 1),

@@ -9,13 +9,18 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Visualizer modes. */
-enum class VisualizerMode(val label: String) { RING("Вокруг обложки"), BARS("Столбики"), OFF("Выкл") }
+enum class VisualizerMode(val label: String) {
+    RING("Вокруг обложки"), BARS("Столбики"), WINAMP("Winamp"), PLASMA("Плазма"), SPIKES("Шипы"), OFF("Выкл")
+}
 
 /** Cover modes. */
-enum class CoverMode(val label: String) { DISC("Диск"), SPIN3D("3D ось"), CASSETTE("Кассета"), STATIC("Статика") }
+enum class CoverMode(val label: String) { DISC("Диск"), SPIN3D("3D ось"), SPHERE("Сфера"), STATIC("Статика") }
 
 /** How the cover is drawn: the picture, ASCII or pixels. */
 enum class CoverStyle(val label: String) { HD("HD"), ASCII("ASCII"), PIXEL("Pixel") }
+
+/** The look of the whole interface. */
+enum class Look(val label: String) { NORMAL("Обычный"), TERMINAL("Терминал"), AERO("Aero"), METAL("Металл") }
 
 class Settings(private val prefs: SharedPreferences) {
     private val _visualizer = MutableStateFlow(enumOr(prefs.getString("visualizer", null), VisualizerMode.RING))
@@ -58,8 +63,11 @@ class Settings(private val prefs: SharedPreferences) {
 
     /** Online catalog of the «Онлайн» tab: "yt", "ym" (Яндекс Музыка) or "vk". */
     val source = Line("source", "yt")
-    /** The whole interface in monospace text, like a terminal. */
-    val terminal = Flag("terminal", false)
+    /** The whole interface in monospace text, like a terminal (the old switch, kept for [look]). */
+    private val terminal = Flag("terminal", false)
+    private val _look = MutableStateFlow(enumOr(prefs.getString("look", null), if (terminal.value) Look.TERMINAL else Look.NORMAL))
+    val look: StateFlow<Look> = _look
+    fun setLook(l: Look) { _look.value = l; prefs.edit().putString("look", l.name).apply(); terminal.set(l == Look.TERMINAL) }
     /** Equalizer: on/off and the band levels in millibels, comma separated. */
     val eqOn = Flag("eq_on", false)
     val eqBands = Line("eq_bands", "")

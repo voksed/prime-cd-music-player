@@ -29,6 +29,10 @@ object Spectrum : TeeAudioProcessor.AudioBufferSink {
 
     private val _levels = MutableStateFlow(FloatArray(BANDS))
     val levels: StateFlow<FloatArray> = _levels
+    const val WAVE = 256
+    private val _wave = MutableStateFlow(FloatArray(WAVE))
+    /** The last ~23 ms of the signal in -1..1, for the oscilloscope; published with [levels]. */
+    val wave: StateFlow<FloatArray> = _wave
 
     private var sampleRate = 44100
     private var channels = 2
@@ -37,7 +41,7 @@ object Spectrum : TeeAudioProcessor.AudioBufferSink {
     private var ringPos = 0
     private var sinceHop = 0
     private val smooth = FloatArray(BANDS)
-    private val pending = ArrayDeque<FloatArray>()
+    private val pending = ArrayDeque<Pair<FloatArray, FloatArray>>()
     private val window = FloatArray(N) { (0.5 - 0.5 * cos(2 * PI * it / (N - 1))).toFloat() }
     private val re = FloatArray(N)
     private val im = FloatArray(N)
@@ -61,8 +65,8 @@ object Spectrum : TeeAudioProcessor.AudioBufferSink {
             ringPos = (ringPos + 1) % N
             if (++sinceHop >= hop) {
                 sinceHop = 0
-                pending.addLast(analyze())
-                if (pending.size > DELAY_FRAMES) _levels.value = pending.removeFirst()
+                pending.addLast(analyze() to snapshot())
+                if (pending.size > DELAY_FRAMES) pending.removeFirst().let { (l, w) -> _wave.value = w; _levels.value = l }
             }
         }
     }
@@ -72,6 +76,18 @@ object Spectrum : TeeAudioProcessor.AudioBufferSink {
         pending.clear()
         smooth.fill(0f)
         _levels.value = FloatArray(BANDS)
+        _wave.value = FloatArray(WAVE)
+    }
+
+    /** The newest [WAVE] samples, starting at a rising zero crossing so the scope holds still. */
+    private fun snapshot(): FloatArray {
+        val span = WAVE * 2
+        var start = (ringPos - span + N) % N
+        for (k in 0 until WAVE) {
+            val a = ring[(start + k) % N]; val b = ring[(start + k + 1) % N]
+            if (a <= 0f && b > 0f) { start = (start + k) % N; break }
+        }
+        return FloatArray(WAVE) { ring[(start + it) % N] }
     }
 
     private fun analyze(): FloatArray {

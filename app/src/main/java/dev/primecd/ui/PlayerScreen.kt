@@ -163,8 +163,8 @@ fun PlayerScreen(onClose: () -> Unit) {
     Column(
         Modifier.fillMaxSize()
             .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
-            .background(if (Term.on) Brush.verticalGradient(listOf(Background, Background)) else Brush.verticalGradient(listOf(Color(0xFF13201C), Background, Background)))
-            .statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp),
+            .playerBackdrop()
+            .statusBarsPadding().navigationBarsPadding().metalFrame().padding(horizontal = 20.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose) { Icon(Icons.Default.KeyboardArrowDown, "Свернуть") }
@@ -323,7 +323,7 @@ private fun spinAngle(key: Any, playing: Boolean, mode: CoverMode): Float {
     var angle by remember(key) { mutableFloatStateOf(0f) }
     LaunchedEffect(playing, mode) {
         if (!playing || mode == CoverMode.STATIC) return@LaunchedEffect
-        val speed = when (mode) { CoverMode.DISC -> 200f; CoverMode.CASSETTE -> 90f; else -> 60f }
+        val speed = when (mode) { CoverMode.DISC -> 200f; else -> 60f }
         var last = 0L
         while (true) withFrameNanos { t ->
             if (last != 0L) angle = (angle + (t - last) / 1e9f * speed) % 360f
@@ -344,15 +344,30 @@ private fun CoverWithVisualizer(n: NowPlaying, playing: Boolean) {
 
     BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(1f, matchHeightConstraintsFirst = true), contentAlignment = Alignment.Center) {
         val side = min(maxWidth.value, maxHeight.value).dp
-        val ring = vis == VisualizerMode.RING
-        if (vis == VisualizerMode.BARS && !Term.on) {
-            CoverWithBars(n.artwork, style, coverMode, angle, side, levels)
-            return@BoxWithConstraints
+        // The terminal draws every spectrum as its rows of block characters.
+        val mode = if (Term.on && vis != VisualizerMode.RING && vis != VisualizerMode.OFF) VisualizerMode.BARS else vis
+        when (mode) {
+            VisualizerMode.BARS -> if (Term.on) {
+                CoverArt(n.artwork, style, coverMode, angle, side * 0.88f)
+                AsciiSpectrum(levels, Modifier.align(Alignment.BottomCenter), rows = 6, size = 12.sp)
+            } else CoverWithBars(n.artwork, style, coverMode, angle, side, levels)
+            VisualizerMode.WINAMP -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CoverArt(n.artwork, style, coverMode, angle, side * 0.64f)
+                Spacer(Modifier.height(side * 0.05f))
+                WinampPanel(Modifier.width(side * 0.94f).height(side * 0.24f), levels)
+            }
+            VisualizerMode.RING, VisualizerMode.PLASMA, VisualizerMode.SPIKES -> {
+                val coverSide = side * if (mode == VisualizerMode.SPIKES) 0.6f else 0.68f
+                when (mode) {
+                    VisualizerMode.RING -> RingSpectrum(Modifier.fillMaxSize(), coverSide, levels)
+                    VisualizerMode.PLASMA -> Plasma(Modifier.fillMaxSize(), levels)
+                    else -> if (coverMode != CoverMode.SPHERE) SpikesSpectrum(Modifier.fillMaxSize(), coverSide, levels)
+                }
+                // The sphere grows its own spikes; it gets the whole square.
+                CoverArt(n.artwork, style, coverMode, angle, if (coverMode == CoverMode.SPHERE) side else coverSide)
+            }
+            VisualizerMode.OFF -> CoverArt(n.artwork, style, coverMode, angle, if (coverMode == CoverMode.SPHERE) side else side * 0.88f)
         }
-        val coverSide = if (ring) side * 0.68f else side * 0.88f
-        if (vis == VisualizerMode.RING) RingSpectrum(Modifier.fillMaxSize(), coverSide, levels)
-        CoverArt(n.artwork, style, coverMode, angle, coverSide)
-        if (vis == VisualizerMode.BARS) AsciiSpectrum(levels, Modifier.align(Alignment.BottomCenter), rows = 6, size = 12.sp)
     }
 }
 
@@ -582,7 +597,7 @@ private fun ZenView(n: NowPlaying, playing: Boolean) {
             val full = maxWidth
             // The slot between the hands; with the ring the cover shrinks to leave room for the rays.
             val slot = if (hands) full * 0.5f else full * 0.8f
-            val coverSide = if (vis == VisualizerMode.RING) slot * 0.74f else slot
+            val coverSide = if (vis == VisualizerMode.RING || vis == VisualizerMode.PLASMA || vis == VisualizerMode.SPIKES) slot * 0.74f else slot
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (hands) androidx.compose.foundation.Image(
                     androidx.compose.ui.res.painterResource(dev.primecd.R.drawable.hand_left), null,
@@ -590,6 +605,8 @@ private fun ZenView(n: NowPlaying, playing: Boolean) {
                 )
                 Box(Modifier.size(slot), contentAlignment = Alignment.Center) {
                     if (vis == VisualizerMode.RING) RingSpectrum(Modifier.fillMaxSize(), coverSide, levels)
+                    if (vis == VisualizerMode.PLASMA) Plasma(Modifier.fillMaxSize(), levels)
+                    if (vis == VisualizerMode.SPIKES && coverMode != CoverMode.SPHERE) SpikesSpectrum(Modifier.fillMaxSize(), coverSide, levels)
                     CoverArt(n.artwork, style, coverMode, angle, coverSide)
                 }
                 if (hands) androidx.compose.foundation.Image(
@@ -601,6 +618,10 @@ private fun ZenView(n: NowPlaying, playing: Boolean) {
         if (vis == VisualizerMode.BARS) {
             Spacer(Modifier.height(16.dp))
             BarsSpectrum(Modifier.fillMaxWidth().height(72.dp), levels)
+        }
+        if (vis == VisualizerMode.WINAMP) {
+            Spacer(Modifier.height(16.dp))
+            WinampPanel(Modifier.fillMaxWidth().height(72.dp), levels)
         }
         Spacer(Modifier.height(20.dp))
         val s = lyrics

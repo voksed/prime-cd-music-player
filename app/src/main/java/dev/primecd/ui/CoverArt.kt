@@ -6,7 +6,6 @@ import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,7 +46,7 @@ import kotlin.math.sqrt
  */
 @Composable
 fun CoverArt(url: Any?, style: CoverStyle, mode: CoverMode, angleDeg: Float, size: Dp) {
-    if (style == CoverStyle.HD && mode == CoverMode.CASSETTE) { Cassette(url, angleDeg, size); return }
+    if (mode == CoverMode.SPHERE) { MetalSphere(size); return }
     if (style == CoverStyle.HD) {
         val density = LocalDensity.current.density
         val shape = if (mode == CoverMode.DISC) CircleShape else RoundedCornerShape(size * 0.06f)
@@ -56,7 +55,7 @@ fun CoverArt(url: Any?, style: CoverStyle, mode: CoverMode, angleDeg: Float, siz
                 when (mode) {
                     CoverMode.DISC -> rotationZ = angleDeg
                     CoverMode.SPIN3D -> { rotationY = angleDeg; cameraDistance = 14 * density }
-                    CoverMode.STATIC, CoverMode.CASSETTE -> {}
+                    CoverMode.STATIC, CoverMode.SPHERE -> {}
                 }
             },
             contentAlignment = Alignment.Center,
@@ -153,8 +152,7 @@ private fun sampleMode(tex: Texture, x: Float, y: Float, angle: Float, mode: Cov
             }
         }
     }
-    // The cassette only rocks a little either way.
-    CoverMode.CASSETTE -> sampleMode(tex, x, y, sin(angle) * CASSETTE_ROCK, CoverMode.SPIN3D, out)
+    CoverMode.SPHERE -> sampleMode(tex, x, y, angle, CoverMode.STATIC, out)
     CoverMode.SPIN3D -> {
         val c = cos(angle)
         if (abs(c) < 0.03f) 0f else {
@@ -163,78 +161,6 @@ private fun sampleMode(tex: Texture, x: Float, y: Float, angle: Float, mode: Cov
                 tex.sample(sx * 0.5f + 0.5f, 0.5f - y * 0.5f, out)
                 if (c < 0) { out[0] *= 0.55f; out[1] *= 0.55f; out[2] *= 0.55f }
                 1f
-            }
-        }
-    }
-}
-
-/** How far the cassette rocks either way, radians. */
-private const val CASSETTE_ROCK = 0.31f
-
-/**
- * A compact cassette with the cover as its label, rocking a little left and right while the
- * reels in its window turn. [angleDeg] drives both.
- */
-@Composable
-private fun Cassette(url: Any?, angleDeg: Float, size: Dp) {
-    val density = LocalDensity.current.density
-    val rock = sin(Math.toRadians(angleDeg.toDouble())).toFloat() * Math.toDegrees(CASSETTE_ROCK.toDouble()).toFloat()
-    val height = size * 0.64f
-    Box(
-        Modifier.size(size, height).graphicsLayer {
-            rotationY = rock
-            rotationX = 6f
-            cameraDistance = 12 * density
-        },
-    ) {
-        // The shell.
-        Canvas(Modifier.size(size, height)) {
-            val r = size.toPx() * 0.04f
-            drawRoundRect(
-                androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF34373E), Color(0xFF1A1C20))),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(r),
-            )
-            drawRoundRect(Color.White.copy(alpha = 0.08f), cornerRadius = androidx.compose.ui.geometry.CornerRadius(r),
-                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5f * density))
-            // The lower plate with the head openings.
-            val w = this.size.width; val h = this.size.height
-            val plate = androidx.compose.ui.graphics.Path().apply {
-                moveTo(w * 0.2f, h); lineTo(w * 0.26f, h * 0.8f); lineTo(w * 0.74f, h * 0.8f); lineTo(w * 0.8f, h); close()
-            }
-            drawPath(plate, Color(0xFF2A2C31))
-            for (x in listOf(0.33f, 0.45f, 0.55f, 0.67f)) drawCircle(Color.Black.copy(alpha = 0.7f), radius = w * 0.012f, center = Offset(w * x, h * 0.9f))
-            // Screws.
-            for ((sx, sy) in listOf(0.04f to 0.06f, 0.96f to 0.06f, 0.04f to 0.94f, 0.96f to 0.94f, 0.5f to 0.94f))
-                drawCircle(Color(0xFF55585F), radius = w * 0.013f, center = Offset(w * sx, h * sy))
-        }
-        // The label: the cover, cropped to the label's shape.
-        Box(
-            Modifier.padding(start = size * 0.06f, top = size * 0.045f)
-                .size(size * 0.88f, height * 0.7f)
-                .clip(RoundedCornerShape(size * 0.02f)),
-        ) {
-            coil.compose.AsyncImage(url, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.matchParentSize())
-            // The tape window with its two reels.
-            Canvas(Modifier.matchParentSize()) {
-                val w = this.size.width; val h = this.size.height
-                drawRect(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.35f))))
-                val win = androidx.compose.ui.geometry.Rect(Offset(w * 0.22f, h * 0.4f), Size(w * 0.56f, h * 0.36f))
-                drawRoundRect(Color(0xE6101114), win.topLeft, win.size, androidx.compose.ui.geometry.CornerRadius(h * 0.08f))
-                // Tape between the reels.
-                drawRect(Color(0xFF3B2A1E), Offset(win.left + win.width * 0.2f, win.top + win.height * 0.62f), Size(win.width * 0.6f, win.height * 0.12f))
-                val spin = Math.toRadians(angleDeg * 4.0).toFloat()
-                for (cx in listOf(win.left + win.width * 0.22f, win.left + win.width * 0.78f)) {
-                    val c = Offset(cx, win.center.y)
-                    val rr = win.height * 0.36f
-                    drawCircle(Color(0xFF3B2A1E), radius = rr * 1.15f, center = c)
-                    drawCircle(Color(0xFFE8E6E1), radius = rr * 0.62f, center = c)
-                    for (k in 0 until 6) {
-                        val a = spin + k * (Math.PI / 3).toFloat()
-                        drawLine(Color(0xFF1A1C20), Offset(c.x + cos(a) * rr * 0.25f, c.y + sin(a) * rr * 0.25f),
-                            Offset(c.x + cos(a) * rr * 0.58f, c.y + sin(a) * rr * 0.58f), strokeWidth = rr * 0.14f)
-                    }
-                    drawCircle(Color(0xFF1A1C20), radius = rr * 0.2f, center = c)
-                }
             }
         }
     }

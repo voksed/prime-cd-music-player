@@ -41,6 +41,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.background
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.clip
 import dev.primecd.App
 import dev.primecd.CoverMode
 import dev.primecd.CoverStyle
@@ -109,10 +116,65 @@ fun SettingsScreen() {
         else app.player.say("В файле нет cookies YouTube (нужен SAPISID). Экспортируй cookies.txt с music.youtube.com")
     }
 
+    var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
+    androidx.activity.compose.BackHandler(page != null) { page = null }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Настройки", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        val open = page
+        if (open == null) {
+            Text("Настройки", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(4.dp))
+            SettingsPage.entries.forEach { p -> PageRow(p) { page = p } }
+            Spacer(Modifier.height(16.dp))
+            Text("Prime CD ${app.updater.currentVersion} · github.com/${dev.primecd.update.Updater.REPO}", color = Muted, fontSize = 12.sp)
+            return@Column
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { page = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") }
+            Text(open.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        }
+        when (open) {
+            SettingsPage.LOOK -> {
+        val look by settings.look.collectAsState()
+        Choice("Тема", dev.primecd.Look.entries, look, { it.label }, { l ->
+            settings.setLook(l)
+            when (l) {
+                dev.primecd.Look.TERMINAL -> { settings.setStyle(CoverStyle.ASCII); settings.setVisualizer(VisualizerMode.BARS) }
+                dev.primecd.Look.METAL -> { settings.setStyle(CoverStyle.HD); settings.setCover(CoverMode.SPHERE); settings.setVisualizer(VisualizerMode.SPIKES) }
+                dev.primecd.Look.AERO -> { settings.setStyle(CoverStyle.HD); settings.setCover(CoverMode.SPIN3D); settings.setVisualizer(VisualizerMode.PLASMA) }
+                dev.primecd.Look.NORMAL -> settings.setStyle(CoverStyle.HD)
+            }
+        })
+        Text(when (look) {
+            dev.primecd.Look.NORMAL -> "Тёмный, мятный с фиолетовым"
+            dev.primecd.Look.TERMINAL -> "Весь интерфейс текстом моноширинным шрифтом, обложка в ASCII, спектр символами"
+            dev.primecd.Look.AERO -> "Стекло и небо, как в Windows 7 и плеерах 2000-х"
+            dev.primecd.Look.METAL -> "Хром, кровь и шипы: рамка из ртутных лиан, вместо обложки — шипастая сфера"
+        }, color = Muted, fontSize = 13.sp)
 
-        Section("Аккаунт YouTube Music")
+        Section("Плеер")
+        Choice("Стиль", CoverStyle.entries, style, { it.label }, settings::setStyle)
+        Choice("Обложка", CoverMode.entries, cover, { it.label }, settings::setCover)
+        Choice("Спектр", VisualizerMode.entries, vis, { it.label }, settings::setVisualizer)
+        Toggle("Руки в Zen", "Две руки тянутся к обложке в Zen-виде", hands, settings::setZenHands)
+
+            }
+            SettingsPage.SOUND -> {
+        Toggle(
+            "Bit-perfect на USB-ЦАП",
+            if (BitPerfect.supported) "Как WASAPI Exclusive: поток идёт в ЦАП в своей частоте, без системного микшера"
+            else "Нужен Android 14 или новее",
+            bitPerfect, settings::setBitPerfect, enabled = BitPerfect.supported,
+        )
+        output?.let { Text(it, color = Muted, fontSize = 13.sp) }
+        SoundSettings()
+
+            }
+            SettingsPage.LYRICS -> {
+        LyricsSettings()
+
+            }
+            SettingsPage.ACCOUNTS -> {
+        Section("YouTube Music")
         Text(
             when (val s = session) {
                 Session.Guest -> "Гостевой режим: каталог, поиск и «Моя волна» без аккаунта"
@@ -145,35 +207,11 @@ fun SettingsScreen() {
         Section("VK Музыка (β)")
         VkSettings()
 
-        Section("Вид")
-        val terminal by settings.terminal.flow.collectAsState()
-        Toggle("Терминал (ASCII)", "Весь интерфейс текстом моноширинным шрифтом, как в терминале. " +
-            "Обложка в ASCII, визуализатор столбиками из символов", terminal, { on ->
-            settings.terminal.set(on)
-            if (on) { settings.setStyle(CoverStyle.ASCII); settings.setVisualizer(dev.primecd.VisualizerMode.BARS) }
-            else settings.setStyle(CoverStyle.HD)
-        })
+        Section("Last.fm")
+        LastFmSettings()
 
-        Section("Обложка и визуализатор")
-        Choice("Стиль", CoverStyle.entries, style, { it.label }, settings::setStyle)
-        Choice("Режим", CoverMode.entries, cover, { it.label }, settings::setCover)
-        Choice("Спектр", VisualizerMode.entries, vis, { it.label }, settings::setVisualizer)
-        Toggle("Руки в Zen", "Две руки тянутся к обложке в Zen-виде", hands, settings::setZenHands)
-
-        Section("Звук")
-        Toggle(
-            "Bit-perfect на USB-ЦАП",
-            if (BitPerfect.supported) "Как WASAPI Exclusive: поток идёт в ЦАП в своей частоте, без системного микшера"
-            else "Нужен Android 14 или новее",
-            bitPerfect, settings::setBitPerfect, enabled = BitPerfect.supported,
-        )
-        output?.let { Text(it, color = Muted, fontSize = 13.sp) }
-        SoundSettings()
-
-        Section("Тексты")
-        LyricsSettings()
-
-        Section("Обновления")
+            }
+            SettingsPage.UPDATES -> {
         val updater = app.updater
         val updateState by updater.state.collectAsState()
         val autoUpdate by updater.auto.collectAsState()
@@ -187,9 +225,8 @@ fun SettingsScreen() {
         }
         updateStatusText(updateState)?.let { Text(it, color = Muted, fontSize = 13.sp) }
 
-        Section("Last.fm")
-        LastFmSettings()
-
+            }
+            SettingsPage.DATA -> {
         Section("Резервная копия")
         BackupSettings()
 
@@ -217,8 +254,8 @@ fun SettingsScreen() {
             color = Muted, fontSize = 13.sp)
         Text("Скачанные треки лежат в Music/${dev.primecd.Downloader.FOLDER}", color = Muted, fontSize = 13.sp)
 
-        Spacer(Modifier.height(16.dp))
-        Text("Prime CD · github.com/${dev.primecd.update.Updater.REPO}", color = Muted, fontSize = 12.sp)
+            }
+        }
     }
 
     if (oauthOpen) OAuthDialog(onDismiss = { oauthOpen = false }) { verify(it) }
@@ -285,6 +322,30 @@ private fun OAuthDialog(onDismiss: () -> Unit, onSession: (Session) -> Unit) {
     )
 }
 
+/** The groups of settings, each on its own page. */
+private enum class SettingsPage(val title: String, val hint: String) {
+    LOOK("Вид", "Тема, обложка, визуализатор"),
+    SOUND("Звук", "Эквалайзер, громкость, скорость, USB-ЦАП"),
+    LYRICS("Тексты", "Караоке, перевод, текст на экране блокировки"),
+    ACCOUNTS("Аккаунты", "YouTube Music, Яндекс Музыка, VK, Last.fm"),
+    UPDATES("Обновления", "Версия и проверка новых"),
+    DATA("Данные", "Резервная копия, история, кэш"),
+}
+
+@Composable
+private fun PageRow(p: SettingsPage, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(rounded(12.dp)).clickable(onClick = onClick).background(Surface).padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(p.title, style = MaterialTheme.typography.titleMedium)
+            Text(p.hint, color = Muted, fontSize = 13.sp)
+        }
+        Text(if (Term.on) ">" else "›", color = Muted, fontSize = 20.sp)
+    }
+}
+
 @Composable
 private fun Section(title: String) {
     Spacer(Modifier.height(8.dp))
@@ -295,7 +356,8 @@ private fun Section(title: String) {
 @Composable
 private fun <T> Choice(label: String, values: List<T>, current: T, name: (T) -> String, set: (T) -> Unit) {
     Text(label, color = Muted, fontSize = 13.sp)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         values.forEach { v -> FilterChip(selected = v == current, onClick = { set(v) }, label = { Text(name(v)) }) }
     }
 }
