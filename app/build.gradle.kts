@@ -5,7 +5,7 @@ plugins {
 }
 
 // Release version: `-PappVersion=0.4.1` (CI passes the tag without "v"); versionCode follows it.
-val appVersion = (findProperty("appVersion") as String?)?.takeIf { it.isNotBlank() } ?: "0.8.0"
+val appVersion = (findProperty("appVersion") as String?)?.takeIf { it.isNotBlank() } ?: "0.8.1"
 val appVersionCode = appVersion.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
     .let { (it.getOrElse(0) { 0 } * 10000) + (it.getOrElse(1) { 0 } * 100) + it.getOrElse(2) { 0 } }
     .coerceAtLeast(1)

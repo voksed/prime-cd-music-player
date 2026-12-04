@@ -187,7 +187,11 @@ private fun waveRing(w: FloatArray, c: Offset, r: Float, gain: Float): Path = Pa
     close()
 }
 
-private fun hue(deg: Float): Color = Color.hsv(((deg % 360f) + 360f) % 360f, 0.75f, 1f)
+/** A rainbow colour; in the terminal, a shade between its green and amber instead. */
+private fun hue(deg: Float): Color {
+    val d = ((deg % 360f) + 360f) % 360f
+    return if (Term.on) lerp(Accent, Accent2, abs(d - 180f) / 180f) else Color.hsv(d, 0.75f, 1f)
+}
 
 // ───────────────────────────── Spikes ─────────────────────────────
 

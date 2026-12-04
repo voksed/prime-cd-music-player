@@ -344,13 +344,10 @@ private fun CoverWithVisualizer(n: NowPlaying, playing: Boolean) {
 
     BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(1f, matchHeightConstraintsFirst = true), contentAlignment = Alignment.Center) {
         val side = min(maxWidth.value, maxHeight.value).dp
-        // The terminal draws every spectrum as its rows of block characters.
-        val mode = if (Term.on && vis != VisualizerMode.RING && vis != VisualizerMode.OFF) VisualizerMode.BARS else vis
+        // Every look draws the same visualizers; the terminal tints them in its own colours.
+        val mode = vis
         when (mode) {
-            VisualizerMode.BARS -> if (Term.on) {
-                CoverArt(n.artwork, style, coverMode, angle, side * 0.88f)
-                AsciiSpectrum(levels, Modifier.align(Alignment.BottomCenter), rows = 6, size = 12.sp)
-            } else CoverWithBars(n.artwork, style, coverMode, angle, side, levels)
+            VisualizerMode.BARS -> CoverWithBars(n.artwork, style, coverMode, angle, side, levels)
             VisualizerMode.WINAMP -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 CoverArt(n.artwork, style, coverMode, angle, side * 0.64f)
                 Spacer(Modifier.height(side * 0.05f))
