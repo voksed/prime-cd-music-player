@@ -12,7 +12,7 @@ import org.json.JSONObject
 enum class VisualizerMode(val label: String) { RING("Вокруг обложки"), BARS("Столбики"), OFF("Выкл") }
 
 /** Cover modes. */
-enum class CoverMode(val label: String) { DISC("Диск"), SPIN3D("3D ось"), STATIC("Статика") }
+enum class CoverMode(val label: String) { DISC("Диск"), SPIN3D("3D ось"), CASSETTE("Кассета"), STATIC("Статика") }
 
 /** How the cover is drawn: the picture, ASCII or pixels. */
 enum class CoverStyle(val label: String) { HD("HD"), ASCII("ASCII"), PIXEL("Pixel") }

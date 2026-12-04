@@ -99,6 +99,8 @@ class PlayerHub(private val app: App) {
     val status: StateFlow<String?> = _status
 
     private var wave: WaveSource? = null
+    /** The "звук с YouTube" note for Яндекс without Плюс is said once per launch. */
+    private var ymNoted = false
     private var waveLoading = false
     private val waveTokens = mutableSetOf<String>()
     private var lyricsJob: Job? = null
@@ -231,7 +233,10 @@ class PlayerHub(private val app: App) {
         if (now.isYtm) {
             val id = now.mediaId.removePrefix("ytm:")
             if (now.isYouTube) seedPrefs.edit().putString("last", id).apply()
-            else if (id.startsWith("ym.") && !app.yandex.hasPlus) _status.value = "Без Яндекс Плюса треки играют по 30 секунд"
+            else if (id.startsWith("ym.") && !app.yandex.hasPlus && !ymNoted) {
+                ymNoted = true
+                _status.value = "Без Яндекс Плюса звук треков берётся с YouTube — играют целиком"
+            }
             val thumb = now.artwork?.takeIf { it.startsWith("https://") } ?: if (now.isYouTube) "https://i.ytimg.com/vi/$id/hqdefault.jpg" else null
             val track = dev.primecd.ytm.YtTrack(id, now.title, now.artist, now.durationMs.takeIf { it > 0 }, thumb)
             // A link opened without the network has no real title yet: it would name a whole shelf of recommendations.

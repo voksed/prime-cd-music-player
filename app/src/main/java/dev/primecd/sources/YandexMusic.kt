@@ -155,7 +155,9 @@ class YandexMusic(private val http: OkHttpClient, private val prefs: SharedPrefe
     }
 
     /** Works without an account too: the chart and new releases, plus personal mixes once signed in. */
-    private fun home(): YtmPage {
+    private fun home(): YtmPage = runCatching { homeOnce() }.getOrElse { homeOnce() }
+
+    private fun homeOnce(): YtmPage {
         val page = YtmPage()
         runCatching {
             val blocks = get("landing3", mapOf("blocks" to "personalplaylists")).optJSONObject("result")?.optJSONArray("blocks").objects()
@@ -166,7 +168,7 @@ class YandexMusic(private val http: OkHttpClient, private val prefs: SharedPrefe
         runCatching {
             val chart = get("landing3/chart").optJSONObject("result")?.optJSONObject("chart")
             val items = chart?.optJSONArray("tracks").objects().mapNotNull { e -> track(e.optJSONObject("track"))?.let(::tracksItem) }
-            if (items.isNotEmpty()) page.shelves += YtmShelf(if (token == null) "Чарт · без входа — по 30 с" else "Чарт", items, null)
+            if (items.isNotEmpty()) page.shelves += YtmShelf("Чарт", items, null)
         }
         runCatching {
             val res = get("landing3/new-releases").optJSONObject("result")
@@ -320,6 +322,9 @@ class YandexMusic(private val http: OkHttpClient, private val prefs: SharedPrefe
         val sign = md5(SALT + path.substring(1) + tag("s"))
         return Stream("https://$host/get-mp3/$sign/${tag("ts")}$path", hls = false, preview = best.optBoolean("preview"))
     }
+
+    override fun describe(id: String): YtTrack? =
+        request("tracks", form = mapOf("track-ids" to id)).optJSONArray("result").objects().firstOrNull()?.let(::track)
 
     override fun searchTracks(query: String): List<YtTrack> =
         get("search", mapOf("text" to query, "type" to "track", "page" to "0", "nocorrect" to "false"))

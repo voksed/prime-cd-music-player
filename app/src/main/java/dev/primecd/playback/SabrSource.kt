@@ -121,6 +121,11 @@ class SabrCache(private val dir: File, private val stream: SabrStream) {
         return sabrFile
     }
 
+    /** Forgets [videoId]'s file, so the next play fetches it anew. */
+    fun drop(videoId: String) = synchronized(files) {
+        files.remove(videoId)?.let { it.cancelled = true; it.file.delete() }
+    }
+
     companion object {
         private const val KEEP = 4
     }

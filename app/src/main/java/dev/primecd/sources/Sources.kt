@@ -36,6 +36,8 @@ interface MusicSource {
     /** [id] is the track id without the source prefix. */
     fun stream(id: String): Stream
     fun like(id: String, liked: Boolean)
+    /** Title, artist and length of one track by [id] (without the prefix). */
+    fun describe(id: String): YtTrack?
     /** Plain track search, for matching tracks brought over from other services. */
     fun searchTracks(query: String): List<YtTrack>
     fun logout()

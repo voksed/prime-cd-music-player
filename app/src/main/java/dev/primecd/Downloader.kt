@@ -116,7 +116,7 @@ class Downloader(private val context: Context, http: OkHttpClient, private val t
     }.getOrDefault(emptyMap())
 
     /** The whole file over SABR into [temp]; returns its MIME type. */
-    private fun fetchSabr(videoId: String, temp: File): String {
+    private fun fetchSabr(videoId: String, temp: File, progressKey: String = videoId): String {
         val info = sabr.open(videoId, preferM4a = true)
         java.io.RandomAccessFile(temp, "rw").use { raf ->
             raf.setLength(0)
@@ -125,7 +125,7 @@ class Downloader(private val context: Context, http: OkHttpClient, private val t
                 raf.seek(offset)
                 raf.write(bytes, 0, count)
                 done += count
-                if (info.format.contentLength > 0) _active.value = _active.value + (videoId to (done.toFloat() / info.format.contentLength))
+                if (info.format.contentLength > 0) _active.value = _active.value + (progressKey to (done.toFloat() / info.format.contentLength))
             }
         }
         return info.format.mime
@@ -139,7 +139,11 @@ class Downloader(private val context: Context, http: OkHttpClient, private val t
     /** A track of Яндекс (MP3) or VK (HLS, put together into one MP3), tagged with ID3. */
     private fun saveForeign(track: YtTrack, source: dev.primecd.sources.MusicSource): String {
         val stream = source.stream(track.videoId.substringAfter('.'))
-        if (stream.preview) throw IOException("без Яндекс Плюса Яндекс отдаёт только 30 секунд")
+        if (stream.preview) {
+            // Without Плюс Яндекс gives 30 seconds: the whole song comes from YouTube, named as in Яндекс.
+            val yt = dev.primecd.App.instance.twins.find(track) ?: throw IOException("без Яндекс Плюса трек целиком не найден на YouTube")
+            return saveYouTube(track, yt)
+        }
         val temp = File(context.cacheDir, "download-${track.videoId}.part")
         val tagged = File(context.cacheDir, "download-${track.videoId}.tagged")
         try {
@@ -161,11 +165,16 @@ class Downloader(private val context: Context, http: OkHttpClient, private val t
 
     private fun save(track: YtTrack): String {
         dev.primecd.App.instance.source(dev.primecd.ytm.sourceOf(track.videoId))?.let { return saveForeign(track, it) }
+        return saveYouTube(track, track.videoId)
+    }
+
+    /** [track] as given, its sound from the YouTube video [videoId]. */
+    private fun saveYouTube(track: YtTrack, videoId: String): String {
         val temp = File(context.cacheDir, "download-${track.videoId}.part")
         // SABR gets the whole file; the direct URL is the fallback (YouTube may cut it at 1 MiB).
-        val mime = runCatching { fetchSabr(track.videoId, temp) }.getOrElse { sabrError ->
+        val mime = runCatching { fetchSabr(videoId, temp, track.videoId) }.getOrElse { sabrError ->
             android.util.Log.w("Downloader", "SABR failed, trying direct URL", sabrError)
-            val audio = tube.resolve(track.videoId, preferM4a = true)
+            val audio = tube.resolve(videoId, preferM4a = true)
             temp.outputStream().use { fetch(audio.url, it, track.videoId) }
             audio.mime
         }

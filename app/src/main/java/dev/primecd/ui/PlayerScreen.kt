@@ -323,7 +323,7 @@ private fun spinAngle(key: Any, playing: Boolean, mode: CoverMode): Float {
     var angle by remember(key) { mutableFloatStateOf(0f) }
     LaunchedEffect(playing, mode) {
         if (!playing || mode == CoverMode.STATIC) return@LaunchedEffect
-        val speed = if (mode == CoverMode.DISC) 200f else 60f
+        val speed = when (mode) { CoverMode.DISC -> 200f; CoverMode.CASSETTE -> 90f; else -> 60f }
         var last = 0L
         while (true) withFrameNanos { t ->
             if (last != 0L) angle = (angle + (t - last) / 1e9f * speed) % 360f
@@ -345,11 +345,43 @@ private fun CoverWithVisualizer(n: NowPlaying, playing: Boolean) {
     BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(1f, matchHeightConstraintsFirst = true), contentAlignment = Alignment.Center) {
         val side = min(maxWidth.value, maxHeight.value).dp
         val ring = vis == VisualizerMode.RING
+        if (vis == VisualizerMode.BARS && !Term.on) {
+            CoverWithBars(n.artwork, style, coverMode, angle, side, levels)
+            return@BoxWithConstraints
+        }
         val coverSide = if (ring) side * 0.68f else side * 0.88f
         if (vis == VisualizerMode.RING) RingSpectrum(Modifier.fillMaxSize(), coverSide, levels)
         CoverArt(n.artwork, style, coverMode, angle, coverSide)
-        if (vis == VisualizerMode.BARS && Term.on) AsciiSpectrum(levels, Modifier.align(Alignment.BottomCenter), rows = 6, size = 12.sp)
-        else if (vis == VisualizerMode.BARS) BarsSpectrum(Modifier.fillMaxWidth().fillMaxHeight(0.22f).align(Alignment.BottomCenter), levels)
+        if (vis == VisualizerMode.BARS) AsciiSpectrum(levels, Modifier.align(Alignment.BottomCenter), rows = 6, size = 12.sp)
+    }
+}
+
+/**
+ * The cover with the spectrum standing on its edges, as wide as the cover: bars rise above it
+ * and their reflection hangs below. In «3D ось» the whole set turns together around the axis.
+ */
+@Composable
+private fun CoverWithBars(art: Any?, style: CoverStyle, mode: CoverMode, angle: Float, side: androidx.compose.ui.unit.Dp, levels: FloatArray) {
+    val coverSide = side * 0.62f
+    val barsHeight = side * 0.17f
+    val turning = mode == CoverMode.SPIN3D
+    val density = androidx.compose.ui.platform.LocalDensity.current.density
+    Column(
+        Modifier.graphicsLayer {
+            if (turning) { rotationY = angle; cameraDistance = 14 * density }
+        },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        BarsSpectrum(Modifier.width(coverSide).height(barsHeight), levels)
+        Spacer(Modifier.height(side * 0.015f))
+        Box {
+            CoverArt(art, style, if (turning) CoverMode.STATIC else mode, angle, coverSide)
+            // The back of the card is darker, as the plain «3D ось» cover is.
+            if (turning && cos(Math.toRadians(angle.toDouble())) < 0)
+                Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.45f)))
+        }
+        Spacer(Modifier.height(side * 0.015f))
+        BarsSpectrum(Modifier.width(coverSide).height(barsHeight).graphicsLayer { scaleY = -1f; alpha = 0.45f }, levels)
     }
 }
 
@@ -376,19 +408,29 @@ private fun RingSpectrum(modifier: Modifier, coverSide: androidx.compose.ui.unit
     }
 }
 
-/** Spectrum as bars rising from the bottom of [modifier]. */
+/** Spectrum as bars rising from the bottom of [modifier], with peak caps that fall slowly, as in old players. */
 @Composable
 private fun BarsSpectrum(modifier: Modifier, levels: FloatArray) {
+    val peaks = remember { FloatArray(Spectrum.BANDS) }
+    val lastFrame = remember { longArrayOf(0L) }
     Canvas(modifier) {
+        val now = System.nanoTime()
+        val dt = if (lastFrame[0] == 0L) 0f else ((now - lastFrame[0]) / 1e9f).coerceAtMost(0.1f)
+        lastFrame[0] = now
         val w = size.width / Spectrum.BANDS
+        val cap = (size.height * 0.035f).coerceAtLeast(2f)
         for (i in 0 until Spectrum.BANDS) {
-            val h = (0.04f + levels[i] * 0.96f) * size.height
+            val level = levels[i]
+            val h = (0.04f + level * 0.96f) * size.height
             drawRect(
                 Brush.verticalGradient(listOf(Accent2, Accent), startY = size.height - h, endY = size.height),
                 topLeft = Offset(i * w + w * 0.15f, size.height - h),
                 size = androidx.compose.ui.geometry.Size(w * 0.7f, h),
                 alpha = 0.85f,
             )
+            peaks[i] = maxOf(level, peaks[i] - dt * 0.45f)
+            val py = size.height - (0.04f + peaks[i] * 0.96f) * size.height - cap * 1.6f
+            drawRect(Color.White.copy(alpha = 0.85f), Offset(i * w + w * 0.15f, py.coerceAtLeast(0f)), androidx.compose.ui.geometry.Size(w * 0.7f, cap))
         }
     }
 }
@@ -434,7 +476,7 @@ private fun LyricsView() {
                         )
                         // Grow the sung line by scaling, not by font size, so nothing reflows.
                         val scale by androidx.compose.animation.core.animateFloatAsState(
-                            if (isActive) 1.18f else 1f, androidx.compose.animation.core.tween(160), label = "scale",
+                            if (isActive) ACTIVE_SCALE else 1f, androidx.compose.animation.core.tween(160), label = "scale",
                         )
                         val text = line.text.ifBlank { "♪" }
                         Text(
@@ -444,7 +486,8 @@ private fun LyricsView() {
                             color = color,
                             fontSize = 20.sp,
                             fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                            modifier = Modifier.fillMaxWidth()
+                            // Laid out narrower by the growth, so the enlarged line still fits the screen.
+                            modifier = Modifier.fillMaxWidth(1f / ACTIVE_SCALE)
                                 .clickable { hub.seekTo((line.timeMs - offset).coerceAtLeast(0)) }
                                 .padding(vertical = 7.dp)
                                 .graphicsLayer {
@@ -477,6 +520,9 @@ private fun LyricsOffsetBar(offset: Long, shift: (Long) -> Unit) {
         androidx.compose.material3.TextButton(onClick = { shift(500) }) { Text("+0,5 с") }
     }
 }
+
+/** How much the sung line grows. */
+private const val ACTIVE_SCALE = 1.18f
 
 /** How far ahead the highlight runs, to land with the voice rather than after it. */
 private const val LYRICS_LEAD_MS = 150L

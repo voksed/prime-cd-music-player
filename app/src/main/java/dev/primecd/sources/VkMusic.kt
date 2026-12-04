@@ -228,6 +228,12 @@ class VkMusic(private val http: OkHttpClient, private val prefs: SharedPreferenc
         return Stream(url, hls = url.contains(".m3u8"))
     }
 
+    override fun describe(id: String): YtTrack? {
+        val parts = id.split('.')
+        val audio = "${parts[0].replace("m", "-")}_${parts.getOrElse(1) { "" }}" + (parts.getOrNull(2)?.let { "_$it" } ?: "")
+        return call("audio.getById", mapOf("audios" to audio)).optJSONArray("response").objects().firstOrNull()?.let(::track)
+    }
+
     override fun searchTracks(query: String): List<YtTrack> =
         response("audio.search", mapOf("q" to query, "count" to "10", "auto_complete" to "1"))
             .optJSONArray("items").objects().mapNotNull(::track)

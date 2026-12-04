@@ -56,6 +56,8 @@ class PlaybackService : MediaLibraryService() {
     private var session: MediaLibrarySession? = null
     private var library: AutoLibrary? = null
     private var retriedMediaId: String? = null
+    /** The track last brought back after its stream ended too early, so it happens once. */
+    private var cutRetried: String? = null
     /** Tracks whose SABR stream failed: they play from a direct URL instead. */
     private val sabrFailed = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val scope = kotlinx.coroutines.MainScope()
@@ -91,13 +93,21 @@ class PlaybackService : MediaLibraryService() {
                 .withAdditionalHeaders(mapOf("User-Agent" to dev.primecd.ytm.InnerTube.PLAYER_USER_AGENT))
         }
 
+        // Audio is small: keep up to five minutes ahead, so a whole song is in memory early
+        // and the next one starts loading while this one still plays.
+        val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+            .setBufferDurationsMs(60_000, 300_000, 1_500, 3_000)
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
         val player = ExoPlayer.Builder(this, renderers(this))
+            .setLoadControl(loadControl)
             .setMediaSourceFactory(DefaultMediaSourceFactory(resolving).setLoadErrorHandlingPolicy(NoRetryOnPoLimit))
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
         player.addListener(Listener(player))
+        if (dev.primecd.BuildConfig.DEBUG) player.addAnalyticsListener(androidx.media3.exoplayer.util.EventLogger("Exo"))
         val settings = app.settings
         outputJob = scope.launch {
             settings.bitPerfect.collect { applyOutput(player) }
@@ -133,10 +143,46 @@ class PlaybackService : MediaLibraryService() {
         } catch (e: dev.primecd.ytm.YtmException) {
             throw java.io.IOException("Не удалось открыть трек: ${e.message}", e)
         }
+        // Яндекс without Плюс hands out 30 seconds: the whole song plays from YouTube instead.
+        if (stream.preview && !stream.hls) twinOf(app, source, id)?.let { yt -> return youtubeSpec(app, yt, spec) }
         if (stream.hls) hlsBase[id] = stream.url
-        if (stream.preview) PlaybackEvents.error.value = "Без Яндекс Плюса играет только 30 секунд"
         val headers = if (source.key == "vk") mapOf("User-Agent" to dev.primecd.sources.VkMusic.UA) else emptyMap()
         return spec.withUri(android.net.Uri.parse(stream.url)).withAdditionalHeaders(headers)
+    }
+
+    /** The YouTube copy of a foreign track, looked up once. */
+    private fun twinOf(app: App, source: dev.primecd.sources.MusicSource, id: String): String? =
+        app.twins.known(id) ?: runCatching { source.describe(id.substringAfter('.')) }.getOrNull()?.let { app.twins.find(it) }
+
+    /** How a YouTube video plays: from the phone if downloaded, else SABR, else a direct URL. */
+    private fun youtubeSpec(app: App, videoId: String, spec: DataSpec): DataSpec {
+        app.downloads.localUri(videoId)?.let { return spec.withUri(it) }
+        if (videoId !in sabrFailed) return spec.withUri(android.net.Uri.parse("sabr://$videoId"))
+        val audio = app.innerTube.resolve(videoId)
+        return spec.withUri(android.net.Uri.parse(audio.url))
+            .withAdditionalHeaders(mapOf("User-Agent" to dev.primecd.ytm.InnerTube.PLAYER_USER_AGENT))
+    }
+
+    /** Starts fetching the next track while this one plays, so it starts at once. */
+    private val prefetcher = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    private fun prefetchNext(player: ExoPlayer) {
+        val index = player.nextMediaItemIndex
+        if (index == C.INDEX_UNSET) return
+        val next = QueueEntry.videoId(player.getMediaItemAt(index)) ?: return
+        val app = App.get(this)
+        prefetcher.execute {
+            runCatching {
+                if (app.downloads.localUri(next) != null) return@runCatching
+                val source = app.source(dev.primecd.ytm.sourceOf(next))
+                val yt = when {
+                    source == null -> next
+                    source.key == "ym" && !app.yandex.hasPlus -> twinOf(app, source, next)
+                    else -> null
+                } ?: return@runCatching
+                if (yt !in sabrFailed && app.downloads.localUri(yt) == null) app.sabrCache.get(yt)
+            }.onFailure { android.util.Log.w("Playback", "prefetch $next", it) }
+        }
     }
 
     private inner class Listener(private val player: ExoPlayer) : Player.Listener {
@@ -152,6 +198,29 @@ class PlaybackService : MediaLibraryService() {
             PlaybackEvents.error.value = null
             retriedMediaId = null
             Spectrum.reset()
+            prefetchNext(player)
+        }
+
+        /**
+         * A track that "ended" well before its known length had its stream cut short: fetch it
+         * again and carry on from where it stopped instead of moving on to the next one.
+         */
+        override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
+            if (reason != Player.DISCONTINUITY_REASON_AUTO_TRANSITION) return
+            val item = old.mediaItem ?: return
+            val expected = item.mediaMetadata.durationMs ?: return
+            val stoppedAt = old.positionMs
+            if (expected <= 0 || stoppedAt <= 0 || stoppedAt > expected - 15_000) return
+            if (!QueueEntry.isYtm(item) || cutRetried == item.mediaId) return
+            cutRetried = item.mediaId
+            val app = App.get(this@PlaybackService)
+            val id = QueueEntry.videoId(item) ?: return
+            if (id.startsWith("ym.") && !app.yandex.hasPlus && app.twins.known(id) == null) return
+            android.util.Log.w("Playback", "$id ended at $stoppedAt of $expected ms, fetching again")
+            app.sabrCache.drop(app.twins.known(id) ?: id)
+            player.seekTo(old.mediaItemIndex, stoppedAt)
+            player.prepare()
+            player.play()
         }
 
         override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
@@ -168,7 +237,9 @@ class PlaybackService : MediaLibraryService() {
             val httpCode = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
             val chain = generateSequence<Throwable>(error) { it.cause }.toList()
             val sabrError = chain.firstOrNull { it is SabrUnavailable || it is dev.primecd.ytm.SabrStream.SabrException }
-            val videoId = QueueEntry.videoId(item)
+            val ownId = QueueEntry.videoId(item)
+            // A Яндекс track playing as its YouTube twin fails over SABR under the twin's id.
+            val videoId = ownId?.let { App.get(this@PlaybackService).twins.known(it) ?: it }
             if (sabrError != null && videoId != null && sabrFailed.add(videoId)) {
                 android.util.Log.w("Playback", "SABR failed for $videoId, using direct URL", sabrError)
                 PlaybackEvents.error.value = "SABR: ${sabrError.message?.removePrefix("SABR недоступен: ")}"
@@ -180,7 +251,10 @@ class PlaybackService : MediaLibraryService() {
             }
             val poLimit = chain.any { it is PoTokenLimit }
             // A googlevideo URL that expired mid-track: drop it and resolve once more from the same spot.
-            if (!poLimit && QueueEntry.isYtm(item) && httpCode in setOf(403, 410) && retriedMediaId != item?.mediaId) {
+            // A stream that broke mid-track (an expired link, a network hiccup) is opened once more
+            // from the same spot before giving up on the track.
+            val network = error.errorCode in PlaybackException.ERROR_CODE_IO_UNSPECIFIED..PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE
+            if (!poLimit && QueueEntry.isYtm(item) && (httpCode in setOf(403, 410) || network) && retriedMediaId != item?.mediaId) {
                 retriedMediaId = item?.mediaId
                 QueueEntry.videoId(item)?.let { App.get(this@PlaybackService).innerTube.invalidate(it) }
                 val position = player.currentPosition

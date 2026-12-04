@@ -16,7 +16,13 @@ import java.util.concurrent.TimeUnit
 
 class App : Application() {
     val http: OkHttpClient by lazy {
-        OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).build()
+        OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS)
+            // IPv4 first: where IPv6 is broken, every request otherwise waits out a timeout before trying v4.
+            .dns(object : okhttp3.Dns {
+                override fun lookup(hostname: String) = okhttp3.Dns.SYSTEM.lookup(hostname).sortedBy { it is java.net.Inet6Address }
+            })
+            .retryOnConnectionFailure(true)
+            .build()
     }
     val accounts by lazy { AccountStore(getSharedPreferences("account", MODE_PRIVATE)) }
     val oauth by lazy { OAuthClient(http) }
@@ -31,7 +37,8 @@ class App : Application() {
     val links = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     /** A YouTube Music tab section to switch to (e.g. "Мои" while a shared playlist imports). */
     val pendingSection = kotlinx.coroutines.flow.MutableStateFlow<dev.primecd.ytm.BrowseTarget?>(null)
-    val recommender by lazy { dev.primecd.library.Recommender(innerTube, history, dislikes) }
+    val twins by lazy { dev.primecd.library.Twins(innerTube) }
+    val recommender by lazy { dev.primecd.library.Recommender(innerTube, history, dislikes, twins) }
     val importer by lazy { dev.primecd.library.Importer(this, http) }
     val yandex by lazy { dev.primecd.sources.YandexMusic(http, getSharedPreferences("yandex", MODE_PRIVATE)) }
     val vk by lazy { dev.primecd.sources.VkMusic(http, getSharedPreferences("vk", MODE_PRIVATE)) }

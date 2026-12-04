@@ -45,10 +45,10 @@ fun YandexSettings() {
     val account by ym.account.collectAsState()
     val a = account
     if (a != null) {
-        Text("Вошёл как $a" + if (ym.hasPlus) " · Плюс" else " · без Плюса: треки играют по 30 секунд", color = Muted, fontSize = 13.sp)
+        Text("Вошёл как $a" + if (ym.hasPlus) " · Плюс" else " · без Плюса: звук берётся с YouTube", color = Muted, fontSize = 13.sp)
         OutlinedButton(shape = pill(), onClick = { ym.logout(); App.instance.player.say("Вы вышли из Яндекс Музыки") }) { Text("Выйти из Яндекса") }
     } else {
-        Text("Поиск, «Моя волна», лайки, плейлисты и чарт Яндекса со своим аккаунтом. Целиком треки играют с подпиской Плюс.",
+        Text("Поиск, «Моя волна», лайки, плейлисты и чарт Яндекса со своим аккаунтом. Без Плюса Яндекс отдаёт лишь 30 секунд, поэтому звук такого трека берётся с YouTube, и он играет целиком.",
             color = Muted, fontSize = 13.sp)
         YandexLoginButton()
     }
